@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Chequeo rápido y determinístico → este es el que gatea el merge (required status check).
+  build-and-test:
+    name: Lint · Build · Unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Lint (falla ante errores; permite warnings)
+        run: npx eslint "{src,test}/**/*.ts"
+      - run: npm run build
+      - name: Unit tests
+        run: npm test -- --ci
+
+  # E2E con Testcontainers (levanta Postgres efímero; Docker viene en el runner ubuntu).
+  # ~5 min: se corre para visibilidad pero NO se marca como required hasta que esté estable.
+  e2e:
+    name: E2E (Testcontainers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: E2E
+        run: npm run test:e2e
+        env:
+          NODE_ENV: test

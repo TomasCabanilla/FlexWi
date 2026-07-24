@@ -1,0 +1,3 @@
+# Dueño del código: se solicita su review automáticamente en cada PR.
+# Combinado con la regla "Require review from Code Owners", ningún cambio entra a main sin su OK.
+* @indaleciofilippin
