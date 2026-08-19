@@ -30,7 +30,9 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local env files — .env trae la IP de LAN de la máquina (EXPO_PUBLIC_API_URL), que cambia
+# por desarrollador y por red; no tiene sentido versionarla.
+.env
 .env*.local
 
 # typescript
