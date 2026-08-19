@@ -12,6 +12,7 @@ import {
   ProfessionalProfile,
   SpaceBookingStatus,
 } from '@prisma/client';
+import { DateTime } from 'luxon';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { AuditService } from '../common/audit/audit.service';
 import { isExcludeConflict } from '../common/filters/prisma-exception.filter';
@@ -32,6 +33,23 @@ const ACTIVE_SPACE_STATUSES: SpaceBookingStatus[] = [
 ];
 
 const MAX_PENDING_PER_CLIENT = 15;
+
+const BUSINESS_TZ = 'America/Argentina/Buenos_Aires';
+/** Ventana por defecto cuando el profesional todavía no cargó su horario (08:00–22:00). */
+const DEFAULT_OPEN_MIN = 8 * 60;
+const DEFAULT_CLOSE_MIN = 22 * 60;
+
+/**
+ * Fecha legible para notificaciones: "vie 15 de ago, 14:30".
+ * Antes se mandaba `toISOString()` crudo y al usuario le llegaba
+ * "turno para el 2026-08-10T03:02:00.000Z", que no se entiende.
+ */
+function formatWhen(date: Date): string {
+  return DateTime.fromJSDate(date)
+    .setZone(BUSINESS_TZ)
+    .setLocale('es-AR')
+    .toFormat("ccc d 'de' LLL, HH:mm");
+}
 
 /**
  * Máquina de estados del turno con negociación de lugar (CLAUDE.md §7).
@@ -98,6 +116,26 @@ export class AppointmentService {
     const totalAmount = services.reduce((acc, s) => acc.add(s.price.toString()), round2(0));
     const end = new Date(start.getTime() + totalDurationMin * 60_000);
 
+    // El turno tiene que entrar en el horario de atención del profesional. Sin este chequeo
+    // se podían pedir turnos de madrugada: el único filtro era "que sea futuro".
+    await this.assertWithinWorkingHours(professional.id, start, end);
+
+    // El profesional no puede tener dos turnos encimados. La constraint EXCLUDE recién
+    // protege desde LOCATION_PROPOSED, así que a nivel REQUESTED lo validamos acá para no
+    // aceptar una solicitud que después sería imposible de confirmar.
+    const busy = await this.prisma.appointment.findFirst({
+      where: {
+        professionalId: professional.id,
+        status: { in: ['REQUESTED', 'LOCATION_PROPOSED', 'CONFIRMED', 'IN_PROGRESS'] },
+        startDatetime: { lt: end },
+        endDatetime: { gt: start },
+      },
+      select: { id: true },
+    });
+    if (busy) {
+      throw new ConflictException('Ese horario ya está tomado. Elegí otro.');
+    }
+
     const appointment = await this.prisma.appointment.create({
       data: {
         clientId: client.id,
@@ -135,7 +173,7 @@ export class AppointmentService {
       userId: professional.userId,
       type: 'APPOINTMENT_REQUEST',
       title: 'Nuevo turno solicitado',
-      body: `Un cliente pidió turno para el ${start.toISOString()}. Proponé un lugar antes de que venza.`,
+      body: `Un cliente pidió turno para el ${formatWhen(start)}. Proponé un lugar antes de que venza.`,
       relatedEntity: 'Appointment',
       relatedId: appointment.id,
     });
@@ -148,6 +186,13 @@ export class AppointmentService {
       where: { clientId: client.id },
       orderBy: { startDatetime: 'desc' },
       take: 100,
+      include: {
+        services: true,
+        professional: { select: { publicSlug: true, user: { select: { firstName: true, lastName: true } } } },
+        proposedVenue: {
+          select: { id: true, name: true, address: true, city: true, lat: true, lng: true },
+        },
+      },
     });
   }
 
@@ -157,6 +202,8 @@ export class AppointmentService {
       where: { professionalId: pro.id, status: { in: ['REQUESTED', 'RENEGOTIATING'] } },
       orderBy: { startDatetime: 'asc' },
       take: 100,
+      // Solo el nombre de pila del cliente (mismo criterio de minimización que en reseñas públicas).
+      include: { services: true, client: { select: { user: { select: { firstName: true } } } } },
     });
     // El pro NO ve la ubicación de referencia del cliente ni los códigos de verificación.
     return appts.map((a) => this.stripClientPII(a));
@@ -440,7 +487,7 @@ export class AppointmentService {
 
     // Post-commit, best-effort: confirmar a ambas partes + programar recordatorios al cliente.
     const { clientUserId, proUserId } = await this.userIdsFor(appt);
-    const when = appt.startDatetime.toISOString();
+    const when = formatWhen(appt.startDatetime);
     if (clientUserId) {
       await this.notifications.notify({
         userId: clientUserId,
@@ -516,7 +563,7 @@ export class AppointmentService {
     }
 
     // Post-commit, best-effort.
-    const when = appt.startDatetime.toISOString();
+    const when = formatWhen(appt.startDatetime);
     if (nextStatus === 'CANCELLED') {
       await this.notifications.cancelAppointmentReminders(appt.id);
       const { clientUserId, proUserId } = await this.userIdsFor(appt);
@@ -547,6 +594,143 @@ export class AppointmentService {
     return { id: appt.id, status: nextStatus };
   }
 
+  /** Estados desde los que todavía tiene sentido cancelar. */
+  private static readonly CANCELLABLE: Appointment['status'][] = [
+    'REQUESTED',
+    'LOCATION_PROPOSED',
+    'RENEGOTIATING',
+    'CONFIRMED',
+  ];
+
+  /**
+   * Cancelación explícita, por el cliente o por el profesional.
+   *
+   * Faltaba: hasta ahora un turno sólo moría por vencimiento o por agotar las rondas de
+   * renegociación, así que quien se arrepentía no tenía salida y el slot quedaba tomado.
+   *
+   * Libera el hold (si el bloque era negociado; uno estacionado del profesional NO se toca,
+   * porque él lo alquiló igual) y avisa a la otra parte.
+   */
+  async cancelAppointment(userId: string, appointmentId: string, reason?: string) {
+    const [client, pro] = await Promise.all([
+      this.prisma.clientProfile.findUnique({ where: { userId } }),
+      this.prisma.professionalProfile.findUnique({ where: { userId } }),
+    ]);
+    const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
+    if (!appt) {
+      throw new NotFoundException('Turno no encontrado');
+    }
+
+    const isClientOwner = !!client && client.id === appt.clientId;
+    const isProOwner = !!pro && pro.id === appt.professionalId;
+    if (!isClientOwner && !isProOwner) {
+      throw new ForbiddenException('No es tu turno');
+    }
+    if (!AppointmentService.CANCELLABLE.includes(appt.status)) {
+      throw new BadRequestException('Este turno ya no se puede cancelar');
+    }
+
+    const processed = await retryOnTransient(() =>
+      this.prisma.$transaction(async (tx) => {
+        // CAS sobre el estado leído: si el job de vencimientos ya lo movió, no lo pisamos.
+        const flipped = await tx.appointment.updateMany({
+          where: { id: appt.id, status: appt.status },
+          data: {
+            status: 'CANCELLED',
+            spaceBookingId: null,
+            proposedVenueId: null,
+            clientResponseDeadline: null,
+          },
+        });
+        if (flipped.count !== 1) {
+          return false;
+        }
+        if (appt.spaceBookingId) {
+          await this.bookings.releaseHeld(appt.spaceBookingId, tx);
+        }
+        await tx.appointmentProposal.updateMany({
+          where: { appointmentId: appt.id, status: 'PROPOSED' },
+          data: { status: 'REJECTED', respondedAt: new Date() },
+        });
+        await this.audit.log(
+          {
+            actorUserId: userId,
+            action: 'APPOINTMENT_CANCELLED',
+            entityType: 'Appointment',
+            entityId: appt.id,
+            before: { status: appt.status },
+            after: { status: 'CANCELLED', reason: reason ?? null },
+          },
+          tx,
+        );
+        return true;
+      }),
+    );
+
+    if (!processed) {
+      const current = await this.prisma.appointment.findUnique({
+        where: { id: appt.id },
+        select: { id: true, status: true },
+      });
+      return current ?? { id: appt.id, status: 'CANCELLED' as const };
+    }
+
+    await this.notifications.cancelAppointmentReminders(appt.id);
+    const { clientUserId, proUserId } = await this.userIdsFor(appt);
+    // Sólo se le avisa a la contraparte: quien cancela ya lo sabe.
+    const target = isClientOwner ? proUserId : clientUserId;
+    if (target) {
+      await this.notifications.notify({
+        userId: target,
+        type: 'APPOINTMENT_CANCELLED',
+        title: 'Turno cancelado',
+        body: `${isClientOwner ? 'El cliente' : 'El profesional'} canceló el turno del ${formatWhen(
+          appt.startDatetime,
+        )}.`,
+        relatedEntity: 'Appointment',
+        relatedId: appt.id,
+      });
+    }
+    return { id: appt.id, status: 'CANCELLED' as const };
+  }
+
+  /**
+   * "Ya llegué": el cliente avisa que está en el local.
+   *
+   * No cambia el estado del turno —eso lo maneja el check-in del alquiler, que es lo que
+   * dispara el cobro— pero le llega el aviso al profesional, que es lo único que el cliente
+   * necesita en ese momento. Queda en AuditLog con timestamp por si hay disputa.
+   */
+  async markArrived(userId: string, appointmentId: string) {
+    const client = await this.requireClient(userId);
+    const appt = await this.loadForClient(appointmentId, client.id);
+    if (appt.status !== 'CONFIRMED' && appt.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('El turno todavía no está confirmado');
+    }
+
+    const arrivedAt = new Date();
+    await this.audit.log({
+      actorUserId: userId,
+      action: 'CLIENT_ARRIVED',
+      entityType: 'Appointment',
+      entityId: appt.id,
+      after: { arrivedAt: arrivedAt.toISOString() },
+    });
+
+    const proUserId = await this.proUserId(appt.professionalId);
+    if (proUserId) {
+      await this.notifications.notify({
+        userId: proUserId,
+        type: 'REMINDER',
+        title: 'Tu cliente llegó',
+        body: `El cliente del turno de las ${formatWhen(appt.startDatetime)} ya está en el local.`,
+        relatedEntity: 'Appointment',
+        relatedId: appt.id,
+      });
+    }
+    return { id: appt.id, arrivedAt: arrivedAt.toISOString() };
+  }
+
   /**
    * Barrido de deadlines (lo llama el job): REQUESTED vencido → EXPIRED; LOCATION_PROPOSED
    * vencido → libera el HELD y va a RENEGOTIATING (o CANCELLED si se pasó de rondas).
@@ -575,7 +759,15 @@ export class AppointmentService {
   async getOne(userId: string, appointmentId: string) {
     const appt = await this.prisma.appointment.findUnique({
       where: { id: appointmentId },
-      include: { services: true, proposals: { orderBy: { createdAt: 'desc' } } },
+      include: {
+        services: true,
+        proposals: { orderBy: { createdAt: 'desc' } },
+        professional: { select: { publicSlug: true, user: { select: { firstName: true, lastName: true } } } },
+        proposedVenue: {
+          select: { id: true, name: true, address: true, city: true, lat: true, lng: true },
+        },
+        client: { select: { user: { select: { firstName: true } } } },
+      },
     });
     if (!appt) {
       throw new NotFoundException('Turno no encontrado');
@@ -608,6 +800,54 @@ export class AppointmentService {
   }
 
   // ------------------------------------------------------------- internals
+
+  /**
+   * Verifica que [start, end) entre completo en una franja de atención del profesional.
+   *
+   * Si el profesional todavía no cargó horarios no bloqueamos: sería romper a todos los
+   * perfiles que ya existen. En ese caso sólo exigimos una franja horaria sensata, para que
+   * no entren turnos a las 3 de la mañana.
+   */
+  private async assertWithinWorkingHours(
+    professionalId: string,
+    start: Date,
+    end: Date,
+  ): Promise<void> {
+    const startLocal = DateTime.fromJSDate(start).setZone(BUSINESS_TZ);
+    const endLocal = DateTime.fromJSDate(end).setZone(BUSINESS_TZ);
+
+    const franjas = await this.prisma.professionalAvailability.findMany({
+      where: { professionalId, isAvailable: true },
+    });
+
+    if (franjas.length === 0) {
+      const from = startLocal.hour * 60 + startLocal.minute;
+      const to = endLocal.hour * 60 + endLocal.minute;
+      if (from < DEFAULT_OPEN_MIN || to > DEFAULT_CLOSE_MIN || to <= from) {
+        throw new BadRequestException(
+          'Ese horario está fuera del horario de atención. Elegí uno entre las 8 y las 22.',
+        );
+      }
+      return;
+    }
+
+    // Un turno no puede cruzar la medianoche: partiría la franja en dos días distintos.
+    if (!startLocal.hasSame(endLocal, 'day')) {
+      throw new BadRequestException('El turno no puede cruzar la medianoche');
+    }
+
+    const delDia = franjas.filter((f) => f.dayOfWeek === startLocal.weekday % 7);
+    const from = startLocal.hour * 60 + startLocal.minute;
+    const to = endLocal.hour * 60 + endLocal.minute;
+    const entra = delDia.some((f) => {
+      const [oh, om] = f.startTime.split(':').map(Number);
+      const [ch, cm] = f.endTime.split(':').map(Number);
+      return from >= oh * 60 + om && to <= ch * 60 + cm;
+    });
+    if (!entra) {
+      throw new BadRequestException('El profesional no atiende en ese horario. Elegí otro.');
+    }
+  }
 
   private async requireClient(userId: string): Promise<ClientProfile> {
     const client = await this.prisma.clientProfile.findUnique({ where: { userId } });

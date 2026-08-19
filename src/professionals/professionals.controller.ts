@@ -1,26 +1,17 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  Post,
-  Put,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { DocStatus, UserRole } from '@prisma/client';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import {
+  AvailableSlotsQueryDto,
   CreateProfessionalProfileDto,
   CreateServiceDto,
+  DiscoverProfessionalsQueryDto,
   RequestUploadDto,
   ReviewDocumentDto,
+  SetProAvailabilityDto,
   SetValidationDto,
   UpdateProfessionalProfileDto,
   UpdateServiceDto,
@@ -54,6 +45,24 @@ export class ProfessionalsController {
   @ApiBearerAuth()
   updateMine(@CurrentUser('userId') userId: string, @Body() dto: UpdateProfessionalProfileDto) {
     return this.professionals.updateMyProfile(userId, dto);
+  }
+
+  // ---- horario de atención ----
+
+  @Get('me/availability')
+  @Roles(UserRole.PROFESSIONAL)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Horario semanal de atención del profesional.' })
+  getMyAvailability(@CurrentUser('userId') userId: string) {
+    return this.professionals.getMyAvailability(userId);
+  }
+
+  @Put('me/availability')
+  @Roles(UserRole.PROFESSIONAL)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Reemplaza el horario semanal completo.' })
+  setMyAvailability(@CurrentUser('userId') userId: string, @Body() dto: SetProAvailabilityDto) {
+    return this.professionals.setMyAvailability(userId, dto);
   }
 
   // ---- servicios ----
@@ -173,7 +182,16 @@ export class ProfessionalsController {
     return this.professionals.adminSetValidation(adminUserId, profileId, dto.status);
   }
 
-  // ---- público (declarar AL FINAL: ':slug' no debe capturar me/admin) ----
+  // ---- público (declarar AL FINAL: ':slug' no debe capturar me/admin/discover) ----
+
+  @Get('discover')
+  @Public()
+  @ApiOperation({
+    summary: 'Profesionales cercanos para el mapa/lista del cliente (orden por distancia).',
+  })
+  discover(@Query() query: DiscoverProfessionalsQueryDto) {
+    return this.professionals.discover(query);
+  }
 
   @Get(':slug')
   @Public()
@@ -187,5 +205,17 @@ export class ProfessionalsController {
   @ApiOperation({ summary: 'Servicios públicos del profesional.' })
   getPublicServices(@Param('slug') slug: string) {
     return this.professionals.listPublicServices(slug);
+  }
+
+  @Get(':slug/slots')
+  @Public()
+  @ApiOperation({
+    summary: 'Horarios libres de un día para reservar turno.',
+    description:
+      'Cruza el horario de atención del profesional con los turnos ya tomados. Es lo que ' +
+      'alimenta el selector del cliente: sólo devuelve inicios donde el servicio entra completo.',
+  })
+  getAvailableSlots(@Param('slug') slug: string, @Query() query: AvailableSlotsQueryDto) {
+    return this.professionals.availableSlots(slug, query.date, query.durationMin);
   }
 }

@@ -431,6 +431,9 @@ model ProfessionalProfile {
   defaultVenueId   String?
   publicSlug       String               @unique
   bio              String?
+  // Foto de perfil. En un marketplace de estética la cara del profesional es lo primero que
+  // mira el cliente: sin esto la búsqueda es una lista de iniciales sobre círculos de color.
+  avatarUrl        String?
   validationStatus ProfValidationStatus @default(PENDING)
   isVerified       Boolean              @default(false)
   commissionRate   Decimal              @default(0.15) @db.Decimal(5, 4) // ej 0.1500 = 15%
@@ -465,8 +468,24 @@ model ProfessionalProfile {
   promotions            Promotion[]
   proposals             AppointmentProposal[]
   rentalCreditLedger    RentalCreditLedger[]
+  portfolio             ProfessionalPhoto[]
 
   @@index([defaultVenueId])
+}
+
+/// Galería de trabajos del profesional (el "mirá este corte"). Es la prueba social del rubro:
+/// el cliente decide mirando resultados, no leyendo una bio.
+model ProfessionalPhoto {
+  id             String   @id @default(uuid())
+  professionalId String
+  url            String
+  caption        String?
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId])
 }
 
 model ClientProfile {
@@ -573,12 +592,13 @@ model ProfessionalService {
 // ===================== VENUES & ESPACIOS =====================
 
 model Venue {
-  id        String      @id @default(uuid())
-  ownerId   String
-  name      String
-  address   String
-  city      String
-  timezone  String      @default("America/Argentina/Buenos_Aires")
+  id          String      @id @default(uuid())
+  ownerId     String
+  name        String
+  description String? // texto libre que ve el profesional al elegir donde alquilar
+  address     String
+  city        String
+  timezone    String      @default("America/Argentina/Buenos_Aires")
   lat       Decimal     @db.Decimal(9, 6)
   lng       Decimal     @db.Decimal(9, 6)
   status    VenueStatus @default(PENDING)

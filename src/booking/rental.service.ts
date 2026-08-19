@@ -73,12 +73,13 @@ export class RentalService {
     return this.bookings.findById(id);
   }
 
-  async listMine(userId: string): Promise<SpaceBooking[]> {
+  async listMine(userId: string) {
     const pro = await this.requireProfessional(userId);
     return this.prisma.spaceBooking.findMany({
       where: { professionalId: pro.id },
       orderBy: { startDatetime: 'desc' },
       take: 100,
+      include: { space: { select: { name: true, venue: { select: { name: true, address: true } } } } },
     });
   }
 

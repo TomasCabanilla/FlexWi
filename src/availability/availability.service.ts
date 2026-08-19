@@ -1,7 +1,30 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { SpaceBookingStatus } from '@prisma/client';
+import { Space, SpaceBookingStatus, Venue } from '@prisma/client';
+import { haversineKm } from '../common/util/haversine';
 import { PrismaService } from '../prisma/prisma.service';
 import { isWithinWeeklyAvailability } from './availability.util';
+
+export interface AvailableSpaceResult {
+  spaceId: string;
+  spaceName: string;
+  spaceType: Space['spaceType'];
+  basePriceHour: Space['basePriceHour'];
+  autoApprove: boolean;
+  distanceKm: number | null;
+  /** Fotos del espacio (la principal primero) para que el pro vea qué está alquilando. */
+  photos: { id: string; url: string; isPrimary: boolean }[];
+  /** Rubros habilitados del espacio (vacío = apto para cualquiera). */
+  categories: { id: string; name: string; slug: string }[];
+  venue: {
+    id: string;
+    name: string;
+    address: string;
+    city: string;
+    lat: Venue['lat'];
+    lng: Venue['lng'];
+    timezone: string;
+  };
+}
 
 /** Estados de SpaceBooking que ocupan el slot (coinciden con la constraint EXCLUDE). */
 const BLOCKING_STATUSES: SpaceBookingStatus[] = [
@@ -15,10 +38,15 @@ interface AvailabilityQuery {
   end: Date;
   venueId?: string;
   city?: string;
+  lat?: number;
+  lng?: number;
+  radiusKm?: number;
+  categoryId?: string;
 }
 
 const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_CANDIDATE_SPACES = 200;
+const DEFAULT_RADIUS_KM = 15;
 
 /**
  * Cálculo de espacios libres para un horario absoluto (UTC). Cruza disponibilidad semanal
@@ -34,12 +62,14 @@ export class AvailabilityService {
     if (!(start instanceof Date) || Number.isNaN(start.getTime()) || end <= start) {
       throw new BadRequestException('Rango de fechas inválido');
     }
-    if (!query.venueId && !query.city) {
-      throw new BadRequestException('Especificá venueId o city');
+    const hasGeo = query.lat !== undefined && query.lng !== undefined;
+    if (!query.venueId && !query.city && !hasGeo) {
+      throw new BadRequestException('Especificá venueId, city, o lat/lng');
     }
     if (end.getTime() - start.getTime() > MAX_WINDOW_MS) {
       throw new BadRequestException('La ventana no puede superar las 24 horas');
     }
+    const radiusKm = query.radiusKm ?? DEFAULT_RADIUS_KM;
 
     const spaces = await this.prisma.space.findMany({
       where: {
@@ -49,13 +79,41 @@ export class AvailabilityService {
           ...(query.venueId ? { id: query.venueId } : {}),
           ...(query.city ? { city: query.city } : {}),
         },
+        // Filtro por rubro: un barbero no quiere ver camillas de estética. Los espacios sin
+        // rubro declarado se consideran de uso general y NO se ocultan (si los excluyéramos,
+        // un dueño que todavía no clasificó su espacio quedaría invisible).
+        ...(query.categoryId
+          ? { OR: [{ categories: { some: { categoryId: query.categoryId } } }, { categories: { none: {} } }] }
+          : {}),
       },
-      include: { venue: true, availability: true, exceptions: true },
+      include: {
+        venue: true,
+        availability: true,
+        exceptions: true,
+        photos: {
+          select: { id: true, url: true, isPrimary: true },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+        },
+        categories: { include: { category: { select: { id: true, name: true, slug: true } } } },
+      },
       take: MAX_CANDIDATE_SPACES,
     });
 
-    const available = [];
+    const available: AvailableSpaceResult[] = [];
     for (const space of spaces) {
+      let distanceKm: number | null = null;
+      if (hasGeo) {
+        distanceKm = haversineKm(
+          query.lat as number,
+          query.lng as number,
+          Number(space.venue.lat),
+          Number(space.venue.lng),
+        );
+        // Fuera del radio pedido: ni molestamos con el chequeo de disponibilidad (más caro).
+        if (distanceKm > radiusKm) {
+          continue;
+        }
+      }
       if (!isWithinWeeklyAvailability(space, start, end)) {
         continue;
       }
@@ -68,6 +126,9 @@ export class AvailabilityService {
         spaceType: space.spaceType,
         basePriceHour: space.basePriceHour,
         autoApprove: space.autoApprove,
+        distanceKm,
+        photos: space.photos,
+        categories: space.categories.map((c) => c.category),
         venue: {
           id: space.venue.id,
           name: space.venue.name,
@@ -78,6 +139,9 @@ export class AvailabilityService {
           timezone: space.venue.timezone,
         },
       });
+    }
+    if (hasGeo) {
+      available.sort((a, b) => (a.distanceKm as number) - (b.distanceKm as number));
     }
     return available;
   }

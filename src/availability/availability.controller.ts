@@ -19,6 +19,10 @@ export class AvailabilityController {
       end: new Date(query.end),
       venueId: query.venueId,
       city: query.city,
+      lat: query.lat,
+      lng: query.lng,
+      radiusKm: query.radiusKm,
+      categoryId: query.categoryId,
     });
   }
 }

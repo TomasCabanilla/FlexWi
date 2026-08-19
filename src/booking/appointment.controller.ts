@@ -4,7 +4,12 @@ import { UserRole } from '@prisma/client';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AppointmentService } from './appointment.service';
-import { ProposeLocationDto, RequestAppointmentDto, RespondProposalDto } from './dto/booking.dto';
+import {
+  CancelAppointmentDto,
+  ProposeLocationDto,
+  RequestAppointmentDto,
+  RespondProposalDto,
+} from './dto/booking.dto';
 import { MeteredService } from './metered.service';
 
 @ApiTags('appointments')
@@ -78,6 +83,28 @@ export class AppointmentController {
   })
   noShow(@CurrentUser('userId') userId: string, @Param('id', ParseUUIDPipe) id: string) {
     return this.metered.markClientNoShow(userId, id);
+  }
+
+  @Post(':id/cancel')
+  @Roles(UserRole.CLIENT, UserRole.PROFESSIONAL)
+  @ApiOperation({
+    summary:
+      'Cancela el turno (lo puede hacer el cliente o el profesional). Libera el hold del ' +
+      'espacio si el bloque era negociado.',
+  })
+  cancel(
+    @CurrentUser('userId') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelAppointmentDto,
+  ) {
+    return this.appointments.cancelAppointment(userId, id, dto.reason);
+  }
+
+  @Post(':id/arrived')
+  @Roles(UserRole.CLIENT)
+  @ApiOperation({ summary: 'El cliente avisa que llegó al local. Le notifica al profesional.' })
+  arrived(@CurrentUser('userId') userId: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.appointments.markArrived(userId, id);
   }
 
   @Get(':id')

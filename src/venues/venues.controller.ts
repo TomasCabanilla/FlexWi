@@ -3,7 +3,13 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { CreateSpaceDto, CreateVenueDto, SetVenueStatusDto, UpdateVenueDto } from './dto/venue.dto';
+import {
+  CreateSpaceDto,
+  CreateVenueDto,
+  CreateVenueFullDto,
+  SetVenueStatusDto,
+  UpdateVenueDto,
+} from './dto/venue.dto';
 import { VenuesService } from './venues.service';
 
 @ApiTags('venues')
@@ -17,6 +23,18 @@ export class VenuesController {
   @ApiOperation({ summary: 'Crea un venue (queda ACTIVE).' })
   create(@CurrentUser('userId') userId: string, @Body() dto: CreateVenueDto) {
     return this.venues.createVenue(userId, dto);
+  }
+
+  @Post('full')
+  @Roles(UserRole.OWNER)
+  @ApiOperation({
+    summary: 'Alta completa: local + espacios + fotos + características + rubros + horarios.',
+    description:
+      'Todo en una transacción. Pensado para el alta guiada del dueño: evita dejar un local ' +
+      'publicado pero inalquilable si falla un paso intermedio.',
+  })
+  createFull(@CurrentUser('userId') userId: string, @Body() dto: CreateVenueFullDto) {
+    return this.venues.createVenueFull(userId, dto);
   }
 
   @Get()
@@ -69,5 +87,15 @@ export class VenuesController {
     @Param('venueId', ParseUUIDPipe) venueId: string,
   ) {
     return this.venues.listSpaces(userId, venueId);
+  }
+
+  @Get(':venueId/bookings')
+  @Roles(UserRole.OWNER)
+  @ApiOperation({ summary: 'Reservas de los espacios de este venue (para ver ocupación y abrir disputas).' })
+  listBookings(
+    @CurrentUser('userId') userId: string,
+    @Param('venueId', ParseUUIDPipe) venueId: string,
+  ) {
+    return this.venues.listBookings(userId, venueId);
   }
 }

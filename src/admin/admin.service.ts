@@ -27,7 +27,8 @@ const USER_SAFE_SELECT = {
   emailVerifiedAt: true,
   lastLoginAt: true,
   createdAt: true,
-  roleAssignments: { select: { role: true, status: true } },
+  // id incluido: el admin lo necesita para aprobar/rechazar vía POST /users/role-assignments/:id/...
+  roleAssignments: { select: { id: true, role: true, status: true } },
 } satisfies Prisma.UserSelect;
 
 /**

@@ -96,3 +96,11 @@ export class RespondProposalDto {
   @MaxLength(40)
   promoCode?: string;
 }
+
+export class CancelAppointmentDto {
+  @ApiPropertyOptional({ description: 'Motivo libre; queda en AuditLog para eventuales disputas.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}

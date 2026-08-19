@@ -1,9 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { AddExceptionDto, SetWeeklyAvailabilityDto, UpdateSpaceDto } from '../venues/dto/venue.dto';
+import {
+  AddExceptionDto,
+  AddSpacePhotoDto,
+  SetWeeklyAvailabilityDto,
+  UpdateSpaceDto,
+} from '../venues/dto/venue.dto';
 import { VenuesService } from '../venues/venues.service';
 
 @ApiTags('spaces')
@@ -51,5 +56,39 @@ export class SpacesController {
     @Body() dto: AddExceptionDto,
   ) {
     return this.venues.addException(userId, spaceId, dto);
+  }
+
+  // ------------------------------------------------------------------ fotos
+
+  @Get(':spaceId/photos')
+  @Roles(UserRole.OWNER)
+  @ApiOperation({ summary: 'Fotos del espacio (dueño).' })
+  listPhotos(
+    @CurrentUser('userId') userId: string,
+    @Param('spaceId', ParseUUIDPipe) spaceId: string,
+  ) {
+    return this.venues.listSpacePhotos(userId, spaceId);
+  }
+
+  @Post(':spaceId/photos')
+  @Roles(UserRole.OWNER)
+  @ApiOperation({ summary: 'Agrega una foto al espacio (hasta 3).' })
+  addPhoto(
+    @CurrentUser('userId') userId: string,
+    @Param('spaceId', ParseUUIDPipe) spaceId: string,
+    @Body() dto: AddSpacePhotoDto,
+  ) {
+    return this.venues.addSpacePhoto(userId, spaceId, dto);
+  }
+
+  @Delete(':spaceId/photos/:photoId')
+  @Roles(UserRole.OWNER)
+  @ApiOperation({ summary: 'Elimina una foto del espacio.' })
+  removePhoto(
+    @CurrentUser('userId') userId: string,
+    @Param('spaceId', ParseUUIDPipe) spaceId: string,
+    @Param('photoId', ParseUUIDPipe) photoId: string,
+  ) {
+    return this.venues.removeSpacePhoto(userId, spaceId, photoId);
   }
 }
