@@ -1,6 +1,7 @@
 import { Image } from "expo-image";
 import { BadgeCheck, MapPin, Star } from "lucide-react-native";
 import { Pressable, View } from "react-native";
+import { StationLine } from "@/components/client/station-row";
 import { Avatar } from "@/components/ui/avatar";
 import { Text } from "@/components/ui/text";
 import { formatPricePin } from "@/lib/format";
@@ -35,6 +36,8 @@ export function ProCard({
   const [first, last] = pro.displayName.split(" ");
   const rating = Number(pro.averageRating);
   const cover = pro.coverUrl;
+  // El bloque en curso gana sobre el próximo: "atendiendo ahora acá" decide una reserva.
+  const station = pro.stationNow ?? pro.stations?.[0] ?? null;
 
   return (
     <Pressable
@@ -102,6 +105,11 @@ export function ProCard({
           {pro.categories.map((c) => c.name).join(" · ") || "Profesional"}
           {rating > 0 ? ` · ${pro.totalReviews} reseñas` : " · Nuevo"}
         </Text>
+
+        {/* Dónde lo atienden. Es el dato que faltaba: antes la tarjeta decía a cuántos
+            kilómetros estaba un punto sin nombre, y el local recién aparecía después de
+            pedir el turno. */}
+        {station ? <StationLine station={station} /> : null}
       </View>
     </Pressable>
   );

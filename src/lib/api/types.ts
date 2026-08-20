@@ -141,6 +141,27 @@ export interface ProfessionalPhoto {
   caption: string | null;
 }
 
+/**
+ * Un bloque de local que el profesional alquiló: dónde va a estar y cuándo.
+ *
+ * Es lo que responde "¿a qué dirección voy?" antes de reservar. Sin esto el alquiler sólo lo
+ * veía el dueño del local, y el cliente elegía profesional sin saber dónde lo iban a atender.
+ */
+export interface ProfessionalStation {
+  venueId: string;
+  venueName: string;
+  address: string;
+  city: string | null;
+  lat: number;
+  lng: number;
+  spaceId: string;
+  spaceName: string;
+  startDatetime: string;
+  endDatetime: string;
+  /** Está atendiendo ahí en este preciso momento (ya hizo el check-in). */
+  inProgress: boolean;
+}
+
 export interface PublicProfessionalProfile {
   id: string;
   slug: string;
@@ -154,6 +175,10 @@ export interface PublicProfessionalProfile {
   services: Pick<ProfessionalService, "id" | "name" | "durationMin" | "price" | "isPopular">[];
   /** Galería de trabajos del profesional. */
   portfolio: ProfessionalPhoto[];
+  /** Locales alquilados donde va a atender, del más próximo en adelante. */
+  stations: ProfessionalStation[];
+  /** El local donde está atendiendo ahora mismo, si hizo el check-in. */
+  stationNow: ProfessionalStation | null;
 }
 
 export interface DiscoveredProfessional {
@@ -173,6 +198,10 @@ export interface DiscoveredProfessional {
   topServices: Pick<ProfessionalService, "id" | "name" | "durationMin" | "price" | "isPopular">[];
   distanceKm: number | null;
   location: { lat: number; lng: number; label: string | null; city: string | null };
+  /** Próximos locales donde atiende (el backend manda unos pocos para la tarjeta). */
+  stations: ProfessionalStation[];
+  /** Atendiendo ahora mismo acá. Pesa distinto que "el jueves en X". */
+  stationNow: ProfessionalStation | null;
 }
 
 export interface ProfessionalDocument {

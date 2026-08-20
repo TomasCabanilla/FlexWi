@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { ArrowLeft, BadgeCheck, Clock, Heart, Star } from "lucide-react-native";
 import { FlatList, Pressable, View } from "react-native";
 import { BookAppointmentButton } from "@/components/client/book-appointment-sheet";
+import { StationRow } from "@/components/client/station-row";
 import { EmptyState } from "@/components/shared/empty-state";
 import { RatingStars } from "@/components/shared/star-rating";
 import { Screen, ScreenLoader, ScreenScroll, Section } from "@/components/shared/screen";
@@ -148,6 +149,22 @@ export default function PublicProfileScreen() {
           <Text variant="body" muted>
             {pro.bio}
           </Text>
+        ) : null}
+
+        {/* Dónde atiende, antes que los precios: si la dirección no le sirve al cliente,
+            el resto de la pantalla no importa. Sale de los locales que el profesional
+            alquiló — hasta ahora ese dato moría entre él y el dueño del local. */}
+        {pro.stations.length > 0 ? (
+          <Section title="Dónde atiende">
+            <Card className="gap-3 p-4">
+              {pro.stations.slice(0, 4).map((s) => (
+                <StationRow key={`${s.spaceId}-${s.startDatetime}`} station={s} />
+              ))}
+              <Text variant="label" muted>
+                Al reservar, tu turno se confirma en uno de estos locales.
+              </Text>
+            </Card>
+          </Section>
         ) : null}
 
         {/* Galería de trabajos: la prueba social del rubro, antes que la lista de precios. */}
