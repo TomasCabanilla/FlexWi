@@ -2,8 +2,9 @@ import { Redirect } from "expo-router";
 import { ActivityIndicator, View } from "react-native";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
+import { colors } from "@/lib/theme";
 import { useAuth } from "@/lib/auth/auth-context";
-import { roleLabels } from "@/lib/status-meta";
+import { roleLabels } from "@/components/shared/status-badge";
 import type { UserRole } from "@/lib/api/types";
 
 /**
@@ -16,7 +17,7 @@ export function RoleGuard({ role, children }: { role: UserRole; children: React.
   if (isLoading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" color="#4749B7" />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }

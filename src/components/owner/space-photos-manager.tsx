@@ -111,7 +111,7 @@ export function SpacePhotosManager({ spaceId }: { spaceId: string }) {
             keyboardType="url"
           />
           <Button loading={add.isPending} disabled={!urlOk} onPress={() => add.mutate()}>
-            <ImagePlus size={16} color="#FFFFFF" />
+            <ImagePlus size={16} color={colors.primaryForeground} />
             <Text variant="label" className="font-semibold text-primary-foreground">
               Agregar foto
             </Text>

@@ -116,7 +116,7 @@ export function SpaceTagsEditor({ space, venueId }: { space: OwnerSpace; venueId
                   hitSlop={8}
                   accessibilityLabel={`Quitar ${a}`}
                 >
-                  <X size={13} color="#FFFFFF" />
+                  <X size={13} color={colors.primaryForeground} />
                 </Pressable>
               </View>
             ))}

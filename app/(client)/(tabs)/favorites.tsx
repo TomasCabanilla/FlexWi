@@ -1,20 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { BadgeCheck, ChevronRight, Heart, Star } from "lucide-react-native";
-import { ActivityIndicator, FlatList, RefreshControl, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { BadgeCheck, ChevronRight, Compass, Heart } from "lucide-react-native";
+import { FlatList, View } from "react-native";
+import { RefreshControl } from "react-native";
+import { EmptyState } from "@/components/shared/empty-state";
+import { Screen } from "@/components/shared/screen";
+import { RatingStars } from "@/components/shared/star-rating";
+import { TopBar } from "@/components/shared/top-bar";
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { PressableCard } from "@/components/ui/card";
+import { CardListSkeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
 import { reviewsApi } from "@/lib/api/reviews";
-import { initials } from "@/lib/format";
+import { colors } from "@/lib/theme";
 
 export default function FavoritesScreen() {
   const router = useRouter();
   const query = useQuery({ queryKey: ["favorites"], queryFn: () => reviewsApi.favorites() });
 
   return (
-    <SafeAreaView className="flex-1 bg-background" edges={["top"]}>
-      <View className="gap-1 px-4 pb-2 pt-2">
+    <Screen>
+      <TopBar basePath="/(client)" />
+
+      <View className="gap-1 px-4 pb-3 pt-1">
         <Text variant="display">Favoritos</Text>
         <Text variant="body" muted>
           Tus profesionales de confianza, a un toque.
@@ -22,73 +31,66 @@ export default function FavoritesScreen() {
       </View>
 
       {query.isLoading ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color="#4749B7" />
+        <View className="px-4">
+          <CardListSkeleton rows={4} />
         </View>
       ) : (
         <FlatList
           data={query.data ?? []}
           keyExtractor={(f) => f.slug}
-          contentContainerClassName="gap-2.5 px-4 pb-8"
+          contentContainerClassName="gap-2.5 px-4 pb-10"
           refreshControl={
             <RefreshControl
               refreshing={query.isFetching && !query.isLoading}
               onRefresh={() => void query.refetch()}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
             />
           }
           renderItem={({ item }) => {
             const [first, last] = item.displayName.split(" ");
-            const rating = Number(item.averageRating);
             return (
               <PressableCard
                 onPress={() => router.push(`/pro/${item.slug}`)}
+                accessibilityLabel={`Ver el perfil de ${item.displayName}`}
                 className="flex-row items-center gap-3 p-3.5"
               >
-                <View className="size-12 items-center justify-center rounded-full bg-accent">
-                  <Text variant="label" className="font-semibold text-accent-foreground">
-                    {initials(first, last)}
-                  </Text>
-                </View>
+                <Avatar firstName={first} lastName={last} size={48} />
 
                 <View className="min-w-0 flex-1">
                   <View className="flex-row items-center gap-1">
                     <Text variant="heading" numberOfLines={1} className="flex-1">
                       {item.displayName}
                     </Text>
-                    {item.isVerified ? <BadgeCheck size={15} color="#4749B7" /> : null}
+                    {item.isVerified ? <BadgeCheck size={15} color={colors.primary} /> : null}
                   </View>
-                  {rating > 0 ? (
-                    <View className="mt-0.5 flex-row items-center gap-1">
-                      <Star size={12} color="#131319" fill="#131319" />
-                      <Text variant="label" className="font-semibold">
-                        {rating.toFixed(1)}
-                      </Text>
-                      <Text variant="label" muted>
-                        · {item.totalReviews} reseñas
-                      </Text>
-                    </View>
-                  ) : (
-                    <Text variant="label" muted>
-                      Todavía sin reseñas
-                    </Text>
-                  )}
+                  {/* `RatingStars` ya resuelve el caso "todavía sin reseñas" con su propio texto. */}
+                  <View className="mt-0.5">
+                    <RatingStars rating={item.averageRating} count={item.totalReviews} />
+                  </View>
                 </View>
 
-                <ChevronRight size={18} color="#6B6975" />
+                <ChevronRight size={18} color={colors.mutedForeground} />
               </PressableCard>
             );
           }}
           ListEmptyComponent={
-            <View className="items-center gap-2 py-16">
-              <Heart size={40} color="#6B6975" />
-              <Text variant="heading">Todavía no tenés favoritos</Text>
-              <Text variant="body" muted className="text-center">
-                Marcá a tu profesional de confianza desde su perfil.
-              </Text>
-            </View>
+            <EmptyState
+              icon={Heart}
+              title="Todavía no tenés favoritos"
+              description="Marcá a tu profesional de confianza desde su perfil y lo vas a tener siempre a mano."
+              action={
+                <Button variant="outline" onPress={() => router.push("/(client)/explore" as never)}>
+                  <Compass size={16} color={colors.foreground} />
+                  <Text variant="label" className="font-semibold">
+                    Explorar profesionales
+                  </Text>
+                </Button>
+              }
+            />
           }
         />
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }

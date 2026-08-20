@@ -123,7 +123,7 @@ export default function ProfessionalHome() {
           >
             {/* Blanco explícito: success-foreground está calibrado para el tinte, no para el sólido. */}
             <View className="size-10 items-center justify-center rounded-xl bg-success">
-              <LogOut size={20} color="#FFFFFF" />
+              <LogOut size={20} color={colors.primaryForeground} />
             </View>
             <View className="min-w-0 flex-1">
               <Text variant="body" className="font-semibold">
@@ -143,7 +143,7 @@ export default function ProfessionalHome() {
             className="flex-row items-center gap-3 border-primary/40 bg-accent/50 p-4"
           >
             <View className="size-10 items-center justify-center rounded-xl bg-primary">
-              <ClipboardList size={20} color="#FFFFFF" />
+              <ClipboardList size={20} color={colors.primaryForeground} />
               <View className="absolute -right-1.5 -top-1.5 size-5 items-center justify-center rounded-full bg-destructive">
                 <Text className="text-[10px] font-bold text-destructive-foreground">{pending}</Text>
               </View>

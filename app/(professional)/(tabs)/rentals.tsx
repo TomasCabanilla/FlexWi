@@ -130,7 +130,7 @@ export default function ProfessionalRentals() {
                     loading={checkIn.isPending && checkIn.variables === b.id}
                     onPress={() => checkIn.mutate(b.id)}
                   >
-                    <LogIn size={15} color="#FFFFFF" />
+                    <LogIn size={15} color={colors.primaryForeground} />
                     <Text variant="label" className="font-semibold text-primary-foreground">
                       Check-in
                     </Text>
@@ -151,7 +151,7 @@ export default function ProfessionalRentals() {
                     loading={checkOut.isPending && checkOut.variables === b.id}
                     onPress={() => checkOut.mutate(b.id)}
                   >
-                    <LogOut size={15} color="#FFFFFF" />
+                    <LogOut size={15} color={colors.primaryForeground} />
                     <Text variant="label" className="font-semibold text-primary-foreground">
                       Check-out
                     </Text>

@@ -1,5 +1,6 @@
 import { forwardRef } from "react";
 import { TextInput, View, type TextInputProps } from "react-native";
+import { colors } from "@/lib/theme";
 import { Text } from "./text";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +21,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
     <View>
       <TextInput
         ref={ref}
-        placeholderTextColor="#918F9B"
+        placeholderTextColor={colors.placeholder}
         className={cn(
           "h-12 rounded-xl border bg-card px-3.5 text-[15px] text-foreground",
           error ? "border-destructive" : "border-input",

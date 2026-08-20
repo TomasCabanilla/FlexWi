@@ -1,3 +1,5 @@
+import { colors } from "./theme";
+
 /**
  * Afinado de la versión web.
  *
@@ -38,13 +40,13 @@ const CSS = `
   /* El foco por teclado sí se muestra; el foco por clic no, que es lo que ensucia. */
   :focus:not(:focus-visible) { outline: none; }
   :focus-visible {
-    outline: 2px solid #4749B7;
+    outline: 2px solid ${colors.primary};
     outline-offset: 2px;
     border-radius: 12px;
   }
 
   input, textarea { outline: none; }
-  input:focus-visible, textarea:focus-visible { outline: none; box-shadow: 0 0 0 3px #4749B733; }
+  input:focus-visible, textarea:focus-visible { outline: none; box-shadow: 0 0 0 3px ${colors.primary}33; }
 
   /* Scrollbars finas: las listas horizontales de chips no deben mostrar una barra gorda. */
   ::-webkit-scrollbar { width: 10px; height: 10px; }

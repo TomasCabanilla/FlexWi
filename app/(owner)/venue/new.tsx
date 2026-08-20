@@ -316,7 +316,7 @@ export default function NewVenue() {
         <Button size="lg" loading={create.isPending} onPress={next}>
           {isLast ? (
             <>
-              <Check size={16} color="#FFFFFF" />
+              <Check size={16} color={colors.primaryForeground} />
               <Text variant="label" className="font-semibold text-primary-foreground">
                 Publicar local
               </Text>

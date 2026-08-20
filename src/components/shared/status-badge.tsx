@@ -16,7 +16,7 @@ import type {
  * es un valor del `Badge` en vez de un string de clases: así el componente sigue siendo el
  * único que sabe qué color va con qué fondo, que es lo que evitó el bug de contraste.
  */
-type Meta = { label: string; tone: BadgeTone };
+export type Meta = { label: string; tone: BadgeTone };
 
 export const appointmentMeta: Record<AppointmentStatus, Meta> = {
   // "Solicitado" se leía como si la reserva no hubiera funcionado. El horario SÍ quedó
@@ -91,12 +91,55 @@ export const docTypeLabels: Record<string, string> = {
   OTHER: "Otro documento",
 };
 
+export const roleLabels: Record<string, string> = {
+  CLIENT: "Cliente",
+  PROFESSIONAL: "Profesional",
+  OWNER: "Dueño de local",
+  ADMIN: "Administrador",
+};
+
+/** Tramo de comisión del profesional. El enum crudo ("STANDARD") no dice nada en pantalla. */
+export const commissionTierLabels: Record<string, string> = {
+  STANDARD: "Estándar",
+  REDUCED: "Reducida",
+};
+
 export const tierLabels: Record<string, string> = {
   BRONZE: "Bronce",
   SILVER: "Plata",
   GOLD: "Oro",
   PLATINUM: "Platino",
 };
+
+/**
+ * Vigencia de una promoción.
+ *
+ * El backend no manda esto como enum: sólo guarda fechas y un `isActive`. Pero "empieza el
+ * martes que viene" y "se terminó el mes pasado" no son la misma promoción, y sin
+ * distinguirlas la lista muestra veinte tarjetas iguales. Vive acá, con el resto de los
+ * mapeos estado→etiqueta, para que dueño y profesional no lo deduzcan cada uno a su manera.
+ */
+export type PromoPeriod = "SCHEDULED" | "ACTIVE" | "ENDED" | "PAUSED";
+
+export const promoPeriodMeta: Record<PromoPeriod, Meta> = {
+  ACTIVE: { label: "En curso", tone: "success" },
+  SCHEDULED: { label: "Programada", tone: "info" },
+  ENDED: { label: "Terminada", tone: "neutral" },
+  PAUSED: { label: "Inactiva", tone: "warning" },
+};
+
+export function promoPeriod(promo: {
+  startsAt: string;
+  endsAt: string;
+  isActive?: boolean;
+}): PromoPeriod {
+  // Apagada a mano gana sobre las fechas: si el dueño la pausó, no importa que esté vigente.
+  if (promo.isActive === false) return "PAUSED";
+  const now = Date.now();
+  if (new Date(promo.startsAt).getTime() > now) return "SCHEDULED";
+  if (new Date(promo.endsAt).getTime() < now) return "ENDED";
+  return "ACTIVE";
+}
 
 /** Fallback explícito: si el backend suma un estado nuevo, se ve el código y no una celda vacía. */
 function pick(map: Record<string, Meta>, key: string): Meta {

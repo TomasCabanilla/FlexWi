@@ -23,7 +23,7 @@ export default function OwnerVenues() {
         description="Los espacios que publicás para que los profesionales alquilen."
         right={
           <Button size="sm" onPress={() => router.push("/(owner)/venue/new" as never)}>
-            <Plus size={15} color="#FFFFFF" />
+            <Plus size={15} color={colors.primaryForeground} />
             <Text variant="label" className="font-semibold text-primary-foreground">
               Nuevo
             </Text>
@@ -79,7 +79,7 @@ export default function OwnerVenues() {
               description="Cargalo una sola vez con sus espacios, fotos y horarios. Toma un par de minutos."
               action={
                 <Button onPress={() => router.push("/(owner)/venue/new" as never)}>
-                  <Plus size={16} color="#FFFFFF" />
+                  <Plus size={16} color={colors.primaryForeground} />
                   <Text variant="label" className="font-semibold text-primary-foreground">
                     Publicar mi local
                   </Text>

@@ -219,7 +219,7 @@ export default function ProAppointmentDetail() {
                           </Text>
                           {i === 0 ? (
                             <View className="flex-row items-center gap-1 rounded-full bg-primary px-2 py-0.5">
-                              <Sparkles size={10} color="#FFFFFF" />
+                              <Sparkles size={10} color={colors.primaryForeground} />
                               <Text className="text-[10px] font-bold text-primary-foreground">
                                 Más cerca
                               </Text>

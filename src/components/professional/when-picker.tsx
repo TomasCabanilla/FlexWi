@@ -146,7 +146,7 @@ export function WhenPicker({
                 setOpen(false);
               }}
             >
-              <Check size={16} color="#FFFFFF" />
+              <Check size={16} color={colors.primaryForeground} />
               <Text variant="label" className="font-semibold text-primary-foreground">
                 Ver espacios disponibles
               </Text>

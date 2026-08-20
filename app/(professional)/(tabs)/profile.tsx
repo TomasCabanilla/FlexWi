@@ -249,7 +249,7 @@ export default function ProfessionalProfile() {
           title="Servicios"
           action={
             <Button size="sm" onPress={() => setServiceSheet({ open: true })}>
-              <Plus size={15} color="#FFFFFF" />
+              <Plus size={15} color={colors.primaryForeground} />
               <Text variant="label" className="font-semibold text-primary-foreground">
                 Nuevo
               </Text>

@@ -1,6 +1,7 @@
 import { Check } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 import { Text } from "./text";
+import { colors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,7 +42,7 @@ export function Checkbox({
           checked ? "border-primary bg-primary" : "border-input bg-card",
         )}
       >
-        {checked ? <Check size={15} color="#FFFFFF" strokeWidth={3} /> : null}
+        {checked ? <Check size={15} color={colors.primaryForeground} strokeWidth={3} /> : null}
       </View>
       <View className="min-w-0 flex-1">
         <Text variant="body">{label}</Text>

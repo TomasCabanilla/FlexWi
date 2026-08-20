@@ -93,7 +93,7 @@ export function TagChip({
       )}
       style={({ pressed }) => (pressed ? { opacity: 0.85 } : null)}
     >
-      {active ? <Check size={13} color="#FFFFFF" strokeWidth={3} /> : null}
+      {active ? <Check size={13} color={colors.primaryForeground} strokeWidth={3} /> : null}
       <Text variant="label" className={cn("font-medium", active && "text-primary-foreground")}>
         {children}
       </Text>
@@ -285,7 +285,7 @@ export function SpaceEditor({
                   hitSlop={8}
                   accessibilityLabel={`Quitar ${a}`}
                 >
-                  <X size={13} color="#FFFFFF" />
+                  <X size={13} color={colors.primaryForeground} />
                 </Pressable>
               </View>
             ))}

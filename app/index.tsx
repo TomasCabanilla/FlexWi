@@ -1,5 +1,6 @@
 import { Redirect } from "expo-router";
 import { ActivityIndicator, View } from "react-native";
+import { colors } from "@/lib/theme";
 import { useAuth } from "@/lib/auth/auth-context";
 import type { UserRole } from "@/lib/api/types";
 
@@ -22,7 +23,7 @@ export default function Index() {
   if (isLoading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" color="#4749B7" />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }

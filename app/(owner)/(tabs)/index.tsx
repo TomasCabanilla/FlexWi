@@ -102,7 +102,7 @@ export default function OwnerHome() {
             className="flex-row items-center gap-3 border-destructive/40 bg-destructive/5 p-4"
           >
             <View className="size-10 items-center justify-center rounded-xl bg-destructive">
-              <Gavel size={20} color="#FFFFFF" />
+              <Gavel size={20} color={colors.primaryForeground} />
             </View>
             <View className="min-w-0 flex-1">
               <Text variant="body" className="font-semibold">
@@ -122,14 +122,11 @@ export default function OwnerHome() {
           {bookingsQuery.isLoading ? (
             <CardListSkeleton rows={2} />
           ) : todayBookings.length === 0 ? (
-            <View className="rounded-2xl border border-dashed border-border bg-muted/40 px-4 py-6">
-              <Text variant="body" className="text-center font-medium">
-                Sin reservas para hoy
-              </Text>
-              <Text variant="label" muted className="mt-0.5 text-center">
-                Revisá que tus espacios tengan horarios cargados.
-              </Text>
-            </View>
+            <EmptyState
+              icon={CalendarClock}
+              title="Sin reservas para hoy"
+              description="Revisá que tus espacios tengan horarios cargados."
+            />
           ) : (
             todayBookings.slice(0, 4).map((b) => (
               <Card key={b.id} className="flex-row items-start justify-between gap-3 p-3.5">
@@ -198,7 +195,7 @@ export default function OwnerHome() {
               description="Publicá tu primer espacio y empezá a recibir reservas."
               action={
                 <Button onPress={() => router.push("/(owner)/venue/new" as never)}>
-                  <Plus size={16} color="#FFFFFF" />
+                  <Plus size={16} color={colors.primaryForeground} />
                   <Text variant="label" className="font-semibold text-primary-foreground">
                     Crear local
                   </Text>
@@ -265,6 +262,13 @@ export default function OwnerHome() {
   );
 }
 
+/**
+ * Métrica del resumen.
+ *
+ * Misma forma que el `Tile` del inicio del profesional: el número primero y grande, el
+ * ícono chico al lado de la etiqueta. Con el ícono arriba en primario pesaba igual que la
+ * cifra y la tarjeta se leía como una decoración, no como un dato.
+ */
 function Tile({
   icon: Icon,
   value,
@@ -275,14 +279,19 @@ function Tile({
   label: string;
 }) {
   return (
-    <Card className="flex-1 p-3">
-      <Icon size={18} color={colors.primary} />
-      <Text variant="title" numberOfLines={1} className="mt-1.5 tabular-nums">
+    <Card className="flex-1 gap-1 px-3 py-3.5">
+      <Text
+        numberOfLines={1}
+        className="text-[24px] font-bold leading-none tracking-tighter tabular-nums text-foreground"
+      >
         {value}
       </Text>
-      <Text variant="label" muted numberOfLines={1}>
-        {label}
-      </Text>
+      <View className="flex-row items-center gap-1">
+        <Icon size={13} color={colors.mutedForeground} />
+        <Text variant="label" muted numberOfLines={1} className="flex-1">
+          {label}
+        </Text>
+      </View>
     </Card>
   );
 }

@@ -152,7 +152,7 @@ export default function VenueDetail() {
           title="Espacios"
           action={
             <Button size="sm" onPress={() => setAddingSpace(true)}>
-              <Plus size={15} color="#FFFFFF" />
+              <Plus size={15} color={colors.primaryForeground} />
               <Text variant="label" className="font-semibold text-primary-foreground">
                 Nuevo
               </Text>

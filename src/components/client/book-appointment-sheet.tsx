@@ -159,7 +159,9 @@ export function BookAppointmentSheet({
                       active ? "border-primary bg-primary" : "border-input",
                     )}
                   >
-                    {active ? <Check size={13} color="#FFFFFF" strokeWidth={3} /> : null}
+                    {active ? (
+                      <Check size={13} color={colors.primaryForeground} strokeWidth={3} />
+                    ) : null}
                   </View>
                   <View className="min-w-0 flex-1">
                     <Text variant="body" numberOfLines={1} className="font-medium">

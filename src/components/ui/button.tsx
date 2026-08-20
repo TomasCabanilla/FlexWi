@@ -1,4 +1,5 @@
 import { ActivityIndicator, Pressable, type PressableProps } from "react-native";
+import { colors } from "@/lib/theme";
 import { Text } from "./text";
 import { cn } from "@/lib/utils";
 
@@ -96,7 +97,10 @@ export function Button({
       {...props}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={variant === "default" ? "#fff" : undefined} />
+        <ActivityIndicator
+          size="small"
+          color={variant === "default" ? colors.primaryForeground : undefined}
+        />
       ) : null}
       {typeof children === "string" ? (
         <Text
