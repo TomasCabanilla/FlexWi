@@ -1,19 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { CalendarClock, ChevronRight, MapPin } from "lucide-react-native";
+import { CalendarClock } from "lucide-react-native";
 import { useState } from "react";
 import { FlatList, RefreshControl, View } from "react-native";
+import { AppointmentCard } from "@/components/shared/appointment-card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Screen, ScreenHeader } from "@/components/shared/screen";
-import { StatusBadge, appointmentMeta } from "@/components/shared/status-badge";
-import { PressableCard } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
 import { CardListSkeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
 import { appointmentsApi } from "@/lib/api/appointments";
-import { formatMoney } from "@/lib/format";
 import { colors } from "@/lib/theme";
-import type { Appointment } from "@/lib/api/types";
 
 const ACTIVE = ["REQUESTED", "LOCATION_PROPOSED", "RENEGOTIATING", "CONFIRMED", "IN_PROGRESS"];
 
@@ -70,8 +67,16 @@ export default function AppointmentsScreen() {
             />
           }
           renderItem={({ item }) => (
-            <AppointmentRow
+            <AppointmentCard
               appt={item}
+              title={
+                item.professional
+                  ? `${item.professional.user.firstName} ${item.professional.user.lastName}`
+                  : "Tu turno"
+              }
+              subtitle={(item.services ?? []).map((s) => s.nameSnapshot).join(", ")}
+              // Sólo mientras el cliente tiene que aceptar el lugar propuesto.
+              deadline={item.status === "LOCATION_PROPOSED" ? item.clientResponseDeadline : null}
               onPress={() => router.push(`/(client)/appointment/${item.id}` as never)}
             />
           )}
@@ -92,49 +97,5 @@ export default function AppointmentsScreen() {
         />
       )}
     </Screen>
-  );
-}
-
-function AppointmentRow({ appt, onPress }: { appt: Appointment; onPress: () => void }) {
-  const when = new Date(appt.startDatetime).toLocaleString("es-AR", {
-    weekday: "short",
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-  return (
-    <PressableCard onPress={onPress} className="flex-row items-center gap-3 p-4">
-      <View className="min-w-0 flex-1 gap-1">
-        <View className="flex-row items-center gap-2">
-          <Text variant="heading" numberOfLines={1} className="flex-1">
-            {appt.professional
-              ? `${appt.professional.user.firstName} ${appt.professional.user.lastName}`
-              : "Tu turno"}
-          </Text>
-          <StatusBadge map={appointmentMeta} value={appt.status} />
-        </View>
-
-        <Text variant="label" muted>
-          {when} · {appt.totalDurationMin} min
-        </Text>
-
-        {appt.proposedVenue ? (
-          <View className="flex-row items-center gap-1">
-            <MapPin size={12} color={colors.mutedForeground} />
-            <Text variant="label" muted numberOfLines={1} className="flex-1">
-              {appt.proposedVenue.name}
-            </Text>
-          </View>
-        ) : null}
-
-        <Text variant="label" className="font-semibold">
-          {formatMoney(appt.totalAmount)}
-        </Text>
-      </View>
-
-      <ChevronRight size={18} color={colors.mutedForeground} />
-    </PressableCard>
   );
 }

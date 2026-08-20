@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { CalendarClock } from "lucide-react-native";
+import { Armchair, CalendarClock, Clock, TriangleAlert } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { FlatList, RefreshControl, View } from "react-native";
 import { OpenDisputeSheet } from "@/components/owner/open-dispute-sheet";
+import { BloqueFecha } from "@/components/shared/appointment-card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Screen, ScreenHeader } from "@/components/shared/screen";
 import { StatusBadge, bookingMeta, disputeMeta } from "@/components/shared/status-badge";
@@ -82,45 +83,66 @@ export default function OwnerBookings() {
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item: b }) => (
-            <Card className="gap-2.5 p-4">
-              <View className="flex-row flex-wrap items-center gap-2">
-                <Text variant="heading" numberOfLines={1} className="shrink">
-                  {b.professional.user.firstName} {b.professional.user.lastName}
-                </Text>
-                <StatusBadge map={bookingMeta} value={b.status} />
+          renderItem={({ item: b }) => {
+            const inicio = new Date(b.startDatetime);
+            const esHoy = inicio.toDateString() === new Date().toDateString();
+            return (
+              <Card className={esHoy ? "gap-3 border-primary/40 p-4" : "gap-3 p-4"}>
+                <View className="flex-row items-center gap-3">
+                  <BloqueFecha date={inicio} destacado={esHoy} />
+
+                  <View className="min-w-0 flex-1 gap-1">
+                    <View className="flex-row items-center gap-2">
+                      <Text variant="heading" numberOfLines={1} className="flex-1">
+                        {b.professional.user.firstName} {b.professional.user.lastName}
+                      </Text>
+                      <StatusBadge map={bookingMeta} value={b.status} />
+                    </View>
+
+                    <View className="flex-row items-center gap-1.5">
+                      <Clock size={12} color={colors.mutedForeground} />
+                      <Text variant="label" muted numberOfLines={1} className="flex-1">
+                        {formatRange(b.startDatetime, b.endDatetime)}
+                      </Text>
+                      <Text variant="label" className="font-bold tabular-nums">
+                        {formatMoney(b.totalAmount)}
+                      </Text>
+                    </View>
+
+                    <View className="flex-row items-center gap-1.5">
+                      <Armchair size={12} color={colors.mutedForeground} />
+                      <Text variant="label" muted numberOfLines={1} className="flex-1">
+                        {b.space.name}
+                        {b.actualHours
+                          ? ` · ${Number(b.actualHours).toFixed(1)} h de ${Number(b.bookedHours).toFixed(1)} h`
+                          : ""}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Una disputa abierta cambia el estado del dinero: no puede ser un chip más
+                    perdido entre los otros, va en su propia franja. */}
                 {b.disputeStatus !== "NONE" ? (
-                  <StatusBadge map={disputeMeta} value={b.disputeStatus} />
+                  <View className="flex-row items-center gap-1.5 rounded-xl bg-destructive/10 px-3 py-2">
+                    <TriangleAlert size={13} color={colors.destructive} />
+                    <View className="flex-1">
+                      <StatusBadge map={disputeMeta} value={b.disputeStatus} />
+                    </View>
+                  </View>
+                ) : b.status === "COMPLETED" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    onPress={() => setDisputing(b)}
+                  >
+                    Abrir disputa
+                  </Button>
                 ) : null}
-              </View>
-
-              <View className="gap-0.5">
-                <Text variant="label" muted>
-                  {b.space.name}
-                </Text>
-                <Text variant="label" muted>
-                  {formatRange(b.startDatetime, b.endDatetime)}
-                </Text>
-                <Text variant="body" className="font-bold">
-                  {formatMoney(b.totalAmount)}
-                  {b.actualHours
-                    ? ` · ${Number(b.actualHours).toFixed(1)} h de ${Number(b.bookedHours).toFixed(1)} h`
-                    : ""}
-                </Text>
-              </View>
-
-              {b.disputeStatus === "NONE" && b.status === "COMPLETED" ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  onPress={() => setDisputing(b)}
-                >
-                  Abrir disputa
-                </Button>
-              ) : null}
-            </Card>
-          )}
+              </Card>
+            );
+          }}
           ListEmptyComponent={
             <EmptyState
               icon={CalendarClock}

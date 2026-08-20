@@ -1,15 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { ChevronRight, Inbox } from "lucide-react-native";
+import { Inbox } from "lucide-react-native";
 import { FlatList, RefreshControl, View } from "react-native";
+import { AppointmentCard } from "@/components/shared/appointment-card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Screen, ScreenHeader } from "@/components/shared/screen";
-import { StatusBadge, appointmentMeta } from "@/components/shared/status-badge";
-import { PressableCard } from "@/components/ui/card";
 import { CardListSkeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
 import { appointmentsApi } from "@/lib/api/appointments";
-import { formatDateTime, formatMoney } from "@/lib/format";
 import { colors } from "@/lib/theme";
 
 /**
@@ -51,29 +49,14 @@ export default function IncomingAppointments() {
             />
           }
           renderItem={({ item }) => (
-            <PressableCard
+            <AppointmentCard
+              appt={item}
+              title={item.client?.user.firstName ?? "Cliente"}
+              subtitle={(item.services ?? []).map((s) => s.nameSnapshot).join(", ")}
+              // La ventana del profesional para elegir local: si vence, el turno se cae.
+              deadline={item.proResponseDeadline}
               onPress={() => router.push(`/(professional)/appointment/${item.id}` as never)}
-              className="flex-row items-center gap-3 p-4"
-            >
-              <View className="min-w-0 flex-1 gap-1">
-                <View className="flex-row items-center gap-2">
-                  <Text variant="heading" numberOfLines={1} className="flex-1">
-                    {item.client?.user.firstName ?? "Cliente"}
-                  </Text>
-                  <StatusBadge map={appointmentMeta} value={item.status} />
-                </View>
-                <Text variant="label" muted>
-                  {formatDateTime(item.startDatetime)} · {item.totalDurationMin} min
-                </Text>
-                <Text variant="label" muted numberOfLines={1}>
-                  {(item.services ?? []).map((s) => s.nameSnapshot).join(", ")}
-                </Text>
-                <Text variant="label" className="font-semibold">
-                  {formatMoney(item.totalAmount)}
-                </Text>
-              </View>
-              <ChevronRight size={18} color={colors.mutedForeground} />
-            </PressableCard>
+            />
           )}
           ListEmptyComponent={
             <EmptyState
