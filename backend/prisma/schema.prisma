@@ -1,0 +1,1350 @@
+// =====================================================================
+// Red Inteligente de Espacios Flexibles — Prisma Schema (MVP v1)
+// =====================================================================
+// Decisiones congeladas:
+//   - Pasarela: Mercado Pago PRIMARIA detrás de una capa de abstracción
+//     (campo `provider`). Mobbex queda como segundo adaptador futuro.
+//   - Dos flujos de dinero 1:1 e independientes:
+//       SERVICE_PAYMENT : cliente  -> profesional (vos cobrás comisión = application_fee)
+//       SPACE_RENTAL    : profesional -> dueño    (por tiempo de uso real)
+//   - NO se retiene plata de terceros: cada parte cobra en su propia cuenta.
+//   - Tarjetas tokenizadas (SavedPaymentMethod) para cliente y profesional.
+//   - Pagos en dos pasos: AUTHORIZED -> CAPTURED.
+//   - Reserva con negociación de lugar + hold con TTL (estados de Appointment).
+//   - Geo: ranking de locales por cercania AL CLIENTE (distancia se calcula en query).
+//
+// IMPORTANTE:
+//   - Las constraints EXCLUDE anti-solapamiento NO se pueden expresar en Prisma.
+//     Van en SQL crudo: ver migrations/0002_concurrency.sql (aplicar tras migrate).
+//   - Todos los campos de fecha que entran en rangos de tiempo usan @db.Timestamptz.
+//   - Validar con `npx prisma validate` y `npx prisma migrate dev` antes de construir.
+//   - Bloques marcados POST-MVP no se implementan en el MVP (suscripciones, etc.).
+// =====================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===================== ENUMS =====================
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum UserRole {
+  CLIENT
+  PROFESSIONAL
+  OWNER
+  ADMIN
+}
+
+enum RoleStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OAuthProvider {
+  GOOGLE
+  APPLE
+  FACEBOOK
+}
+
+enum VerificationChannel {
+  EMAIL
+  SMS
+}
+
+enum DevicePlatform {
+  IOS
+  ANDROID
+  WEB
+}
+
+enum ProfValidationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum DocType {
+  DNI
+  MATRICULA
+  CUIT
+  CONSTANCIA_AFIP
+  OTHER
+}
+
+enum DocStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ClientLevel {
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+}
+
+enum CommissionTier {
+  STANDARD
+  REDUCED
+}
+
+// Niveles de premios del PROFESIONAL (estilo Uber). NO bajan la comisión; dan créditos de
+// alquiler + perks crecientes. Ver memory/flexwi-pro-rewards.md.
+enum ProfessionalTier {
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+}
+
+enum RentalCreditReason {
+  ACCRUAL_COMMISSION // acuñado de la comisión de un servicio capturado
+  REDEEM_RENTAL // gastado en un alquiler (Fase 2)
+  EXPIRE // vencido (FIFO 90d)
+  CLAWBACK // reverso por refund del servicio que lo financió
+  REDEEM_REVERSAL // restitución del crédito cuando el payout del subsidio falla/se revierte
+  ADJUSTMENT
+}
+
+enum VenueStatus {
+  PENDING
+  ACTIVE
+  INACTIVE
+}
+
+enum SpaceType {
+  CHAIR
+  ROOM
+  DESK
+  STATION
+  OTHER
+}
+
+enum SpaceStatus {
+  ACTIVE
+  INACTIVE
+}
+
+// Ciclo de vida del turno con negociacion de lugar
+enum AppointmentStatus {
+  REQUESTED // cliente pidio servicio + horario exacto + ubicacion ref
+  LOCATION_PROPOSED // profesional propuso local; SpaceBooking en HELD; espera al cliente
+  RENEGOTIATING // cliente rechazo el local; profesional puede reproponer
+  CONFIRMED // cliente acepto; pagos autorizados; SpaceBooking CONFIRMED
+  IN_PROGRESS // check-in hecho
+  COMPLETED // check-out + captura de pagos
+  NO_SHOW // cliente no asistio; penalidad capturada
+  CANCELLED // cancelado por alguna parte / sin acuerdo
+  EXPIRED // venció un TTL (profesional o cliente no respondio a tiempo)
+}
+
+enum SpaceBookingStatus {
+  HELD // reservado mientras el cliente decide (con holdExpiresAt)
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum ProposalStatus {
+  PROPOSED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum PaymentProvider {
+  MERCADO_PAGO
+  MOBBEX
+}
+
+enum PaymentMethodType {
+  CREDIT_CARD
+  DEBIT_CARD
+  ACCOUNT_MONEY
+}
+
+enum CardBrand {
+  VISA
+  MASTERCARD
+  AMEX
+  CABAL
+  NARANJA
+  OTHER
+}
+
+enum TransactionType {
+  SERVICE_PAYMENT
+  SPACE_RENTAL
+  NO_SHOW_PENALTY
+  REFUND
+  RENTAL_SUBSIDY // Fase 2: rebate plataforma→pro que materializa el descuento de alquiler ("silla más barata")
+}
+
+enum TransactionStatus {
+  PENDING
+  AUTHORIZED // fondos reservados (paso 1)
+  CAPTURED // cobrado (paso 2)
+  REJECTED
+  CANCELLED // autorizacion anulada sin captura
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum SellerAccountStatus {
+  PENDING
+  LINKED
+  EXPIRED
+  REVOKED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  DUPLICATE
+  FAILED
+}
+
+enum LedgerEntryType {
+  SERVICE_INCOME // profesional: ingreso por servicio (neto)
+  PLATFORM_COMMISSION // registro de la comision tomada por la plataforma
+  RENTAL_CHARGE // profesional: cargo por alquiler
+  RENTAL_INCOME // dueño: ingreso por alquiler
+  NO_SHOW_COMPENSATION // profesional: compensacion por no-show
+  RENTAL_SUBSIDY_EXPENSE // plataforma: egreso del rebate de alquiler (negativo)
+  RENTAL_SUBSIDY_CREDIT // profesional: ingreso del rebate de alquiler (positivo)
+  REFUND
+  ADJUSTMENT
+}
+
+enum DisputeStatus {
+  NONE
+  OPEN
+  RESOLVED_OWNER
+  RESOLVED_PROFESSIONAL
+  RESOLVED_SPLIT
+}
+
+enum ReminderChannel {
+  PUSH
+  EMAIL
+  SMS
+}
+
+enum ReminderStatus {
+  SCHEDULED
+  SENT
+  FAILED
+}
+
+enum NotificationType {
+  APPOINTMENT_REQUEST
+  LOCATION_PROPOSED
+  APPOINTMENT_CONFIRMED
+  APPOINTMENT_CANCELLED
+  REMINDER
+  PAYMENT
+  REVIEW
+  GENERIC
+}
+
+enum PointsReason {
+  EARNED_APPOINTMENT
+  REDEEMED
+  WHEEL_SPIN
+  ADJUSTMENT
+}
+
+enum RewardType {
+  DISCOUNT_PCT
+  DISCOUNT_FIXED
+  FREE_SERVICE
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+// ===================== AUTH & USERS =====================
+
+model User {
+  id               String     @id @default(uuid())
+  email            String     @unique
+  passwordHash     String? // argon2id; null si solo OAuth
+  firstName        String
+  lastName         String
+  dni              String?    @unique
+  phone            String?
+  status           UserStatus @default(PENDING)
+  activeRole       UserRole   @default(CLIENT)
+  emailVerifiedAt  DateTime?
+  lastLoginAt      DateTime?
+  // Seguridad: tokenVersion invalida los access JWT vigentes (reset/suspensión);
+  // failedLoginCount/lockedUntil son el circuit breaker anti-fuerza-bruta por cuenta.
+  tokenVersion     Int        @default(0)
+  failedLoginCount Int        @default(0)
+  lockedUntil      DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  ownerProfile        OwnerProfile?
+  professionalProfile ProfessionalProfile?
+  clientProfile       ClientProfile?
+
+  roleAssignments     UserRoleAssignment[]
+  authSessions        AuthSession[]
+  passwordResetTokens PasswordResetToken[]
+  verificationTokens  VerificationToken[]
+  deviceTokens        DeviceToken[]
+  socialAccounts      SocialAccount[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]             @relation("AuditActor")
+  paidTransactions    Transaction[]          @relation("TxPayer")
+  subsidyTransactions Transaction[]          @relation("TxBeneficiary")
+  savedPaymentMethods SavedPaymentMethod[]
+  sellerAccounts      PaymentSellerAccount[]
+  ledgerEntries       LedgerEntry[]
+}
+
+model UserRoleAssignment {
+  id              String     @id @default(uuid())
+  userId          String
+  role            UserRole
+  status          RoleStatus @default(PENDING)
+  approvedAt      DateTime?
+  rejectionReason String?
+  createdAt       DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+  @@index([userId])
+}
+
+model AuthSession {
+  id               String    @id @default(uuid())
+  userId           String
+  refreshTokenHash String    @unique // SOLO hash (sha256) del refresh token, nunca el valor
+  // familyId agrupa la cadena de rotación de un mismo login. Si se presenta un refresh
+  // token ya rotado (reuse), se revoca TODA la familia (detección de robo). Seguridad §4.
+  familyId         String
+  ipAddress        String?
+  userAgent        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model SocialAccount {
+  id          String        @id @default(uuid())
+  userId      String
+  provider    OAuthProvider
+  providerUid String
+  createdAt   DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUid])
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  id        String              @id @default(uuid())
+  userId    String
+  channel   VerificationChannel
+  tokenHash String              @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model DeviceToken {
+  id          String         @id @default(uuid())
+  userId      String
+  deviceToken String         @unique // token FCM (no es secreto, no se hashea); único por install
+  platform    DevicePlatform
+  isActive    Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ===================== PERFILES =====================
+
+model OwnerProfile {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  businessName String
+  cuit         String?  @unique
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user         User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  venues       Venue[]
+  documents    OwnerDocument[]
+  snapshots    OwnerAnalyticsSnapshot[]
+  rentalPromos SpaceRentalPromo[]
+}
+
+model ProfessionalProfile {
+  id               String               @id @default(uuid())
+  userId           String               @unique
+  defaultVenueId   String?
+  publicSlug       String               @unique
+  bio              String?
+  // Foto de perfil. En un marketplace de estética la cara del profesional es lo primero que
+  // mira el cliente: sin esto la búsqueda es una lista de iniciales sobre círculos de color.
+  avatarUrl        String?
+  validationStatus ProfValidationStatus @default(PENDING)
+  isVerified       Boolean              @default(false)
+  commissionRate   Decimal              @default(0.15) @db.Decimal(5, 4) // ej 0.1500 = 15%
+  commissionTier   CommissionTier       @default(STANDARD)
+  // Premios del profesional (estilo Uber; NO baja la comisión, da créditos de alquiler + perks).
+  rewardTier                ProfessionalTier @default(BRONZE)
+  rentalCreditBalance       Decimal          @default(0) @db.Decimal(12, 2) // ARS (espeja pointsBalance)
+  tierEvaluatedAt           DateTime?
+  lifetimeCommissionGenerated Decimal        @default(0) @db.Decimal(14, 2)
+  averageRating    Decimal              @default(0) @db.Decimal(3, 2)
+  totalReviews     Int                  @default(0)
+  // Geo: base del profesional (para defaults; el ranking de locales es por cercania al cliente)
+  baseLatitude     Decimal?             @db.Decimal(9, 6)
+  baseLongitude    Decimal?             @db.Decimal(9, 6)
+  serviceRadiusKm  Int?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  user                  User                                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultVenue          Venue?                              @relation("ProDefaultVenue", fields: [defaultVenueId], references: [id])
+  services              ProfessionalService[]
+  documents             ProfessionalDocument[]
+  availability          ProfessionalAvailability[]
+  availabilityException ProfessionalAvailabilityException[]
+  venues                ProfessionalVenue[]
+  categories            ProfessionalCategory[]
+  appointments          Appointment[]
+  spaceBookings         SpaceBooking[]
+  reviews               Review[]
+  favoritedBy           ClientFavorite[]
+  milestones            CommissionMilestone[]
+  promotions            Promotion[]
+  proposals             AppointmentProposal[]
+  rentalCreditLedger    RentalCreditLedger[]
+  portfolio             ProfessionalPhoto[]
+
+  @@index([defaultVenueId])
+}
+
+/// Galería de trabajos del profesional (el "mirá este corte"). Es la prueba social del rubro:
+/// el cliente decide mirando resultados, no leyendo una bio.
+model ProfessionalPhoto {
+  id             String   @id @default(uuid())
+  professionalId String
+  url            String
+  caption        String?
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId])
+}
+
+model ClientProfile {
+  id             String      @id @default(uuid())
+  userId         String      @unique
+  birthdate      DateTime?   @db.Date
+  pointsBalance  Int         @default(0)
+  currentLevel   ClientLevel @default(BRONZE)
+  availableSpins Int         @default(0)
+  noShowCount    Int         @default(0)
+  totalBookings  Int         @default(0)
+  // Ubicacion de referencia por defecto (PII sensible: usar minimamente)
+  refLatitude    Decimal?    @db.Decimal(9, 6)
+  refLongitude   Decimal?    @db.Decimal(9, 6)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  pointsTx     PointsTransaction[]
+  wheelSpins   WheelSpin[]
+  favorites    ClientFavorite[]
+  reviews      Review[]
+  redemptions  RewardRedemption[]
+  penalties    NoShowPenalty[]
+}
+
+model OwnerDocument {
+  id           String    @id @default(uuid())
+  ownerId      String
+  documentType DocType
+  fileKey      String // key en storage privado (NO url publica); servir via URL firmada
+  status       DocStatus @default(PENDING)
+  reviewedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  owner OwnerProfile @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+}
+
+model ProfessionalDocument {
+  id             String    @id @default(uuid())
+  professionalId String
+  documentType   DocType
+  fileKey        String // key en storage privado (cifrado en reposo), no url publica
+  status         DocStatus @default(PENDING)
+  reviewedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId])
+}
+
+// ===================== CATALOGO =====================
+
+model Category {
+  id       String  @id @default(uuid())
+  name     String  @unique
+  slug     String  @unique
+  iconUrl  String?
+  colorHex String?
+  isActive Boolean @default(true)
+
+  services      ProfessionalService[]
+  professionals ProfessionalCategory[]
+  spaces        SpaceCategory[]
+}
+
+model ProfessionalCategory {
+  id             String @id @default(uuid())
+  professionalId String
+  categoryId     String
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  category     Category            @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([professionalId, categoryId])
+  @@index([categoryId])
+}
+
+model ProfessionalService {
+  id             String   @id @default(uuid())
+  professionalId String
+  categoryId     String?
+  name           String
+  durationMin    Int
+  price          Decimal  @db.Decimal(12, 2)
+  isPopular      Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  professional        ProfessionalProfile  @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  category            Category?            @relation(fields: [categoryId], references: [id])
+  promotions          PromotionService[]
+  appointmentServices AppointmentService[] // back-relation (fix P1012: AppointmentService.service)
+
+  @@index([professionalId])
+  @@index([categoryId])
+}
+
+// ===================== VENUES & ESPACIOS =====================
+
+model Venue {
+  id          String      @id @default(uuid())
+  ownerId     String
+  name        String
+  description String? // texto libre que ve el profesional al elegir donde alquilar
+  address     String
+  city        String
+  timezone    String      @default("America/Argentina/Buenos_Aires")
+  lat       Decimal     @db.Decimal(9, 6)
+  lng       Decimal     @db.Decimal(9, 6)
+  status    VenueStatus @default(PENDING)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  owner           OwnerProfile             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  spaces          Space[]
+  professionals   ProfessionalVenue[]
+  defaultForPros  ProfessionalProfile[]    @relation("ProDefaultVenue")
+  snapshots       OwnerAnalyticsSnapshot[]
+  demandSnapshots DemandSnapshot[]
+  proposals       AppointmentProposal[]
+  appointments    Appointment[]            @relation("ApptProposedVenue")
+  rentalPromos    SpaceRentalPromo[]
+
+  @@index([ownerId])
+  @@index([city])
+}
+
+model ProfessionalVenue {
+  id             String   @id @default(uuid())
+  professionalId String
+  venueId        String
+  isPrimary      Boolean  @default(false)
+  joinedAt       DateTime @default(now())
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  venue        Venue               @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([professionalId, venueId])
+  @@index([venueId])
+}
+
+model Space {
+  id            String      @id @default(uuid())
+  venueId       String
+  name          String
+  spaceType     SpaceType
+  capacity      Int         @default(1)
+  basePriceHour Decimal     @db.Decimal(12, 2)
+  autoApprove   Boolean     @default(true) // reserva instantanea por defecto (proceso rapido)
+  status        SpaceStatus @default(ACTIVE)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  venue        Venue                        @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  photos       SpacePhoto[]
+  amenities    SpaceAmenity[]
+  availability SpaceAvailability[]
+  exceptions   SpaceAvailabilityException[]
+  bookings     SpaceBooking[]
+  categories   SpaceCategory[]
+  rentalPromos SpaceRentalPromo[]
+
+  @@index([venueId])
+}
+
+model SpaceCategory {
+  id         String @id @default(uuid())
+  spaceId    String
+  categoryId String
+
+  space    Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([spaceId, categoryId])
+  @@index([categoryId])
+}
+
+model SpacePhoto {
+  id        String  @id @default(uuid())
+  spaceId   String
+  url       String
+  isPrimary Boolean @default(false)
+  sortOrder Int     @default(0)
+
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId])
+}
+
+model SpaceAmenity {
+  id      String @id @default(uuid())
+  spaceId String
+  name    String
+
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId])
+}
+
+model SpaceAvailability {
+  id              String  @id @default(uuid())
+  spaceId         String
+  dayOfWeek       Int // 0=domingo ... 6=sabado
+  openTime        String // "HH:mm"
+  closeTime       String // "HH:mm"
+  isAvailable     Boolean @default(true)
+  priceMultiplier Decimal @default(1.0) @db.Decimal(4, 2)
+
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId])
+}
+
+model SpaceAvailabilityException {
+  id            String   @id @default(uuid())
+  spaceId       String
+  exceptionDate DateTime @db.Date
+  isAvailable   Boolean
+  reason        String?
+
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId])
+}
+
+// ===================== DISPONIBILIDAD PROFESIONAL =====================
+
+model ProfessionalAvailability {
+  id             String  @id @default(uuid())
+  professionalId String
+  dayOfWeek      Int
+  startTime      String
+  endTime        String
+  isAvailable    Boolean @default(true)
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId])
+}
+
+model ProfessionalAvailabilityException {
+  id             String   @id @default(uuid())
+  professionalId String
+  exceptionDate  DateTime @db.Date
+  isAvailable    Boolean
+  startTime      String?
+  endTime        String?
+  reason         String?
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId])
+}
+
+// ===================== RESERVA DE ESPACIO (alquiler) =====================
+
+model SpaceBooking {
+  id             String             @id @default(uuid())
+  spaceId        String
+  professionalId String
+  // Bloque reservado (es el "contrato"; el alquiler nunca excede esto sin extension mutua)
+  startDatetime  DateTime           @db.Timestamptz
+  endDatetime    DateTime           @db.Timestamptz
+  // Medicion real (anti-abuso): el barbero dispara su check-out; auto-checkout al fin del bloque
+  checkInAt      DateTime?          @db.Timestamptz
+  checkOutAt     DateTime?          @db.Timestamptz
+  autoCheckedOut Boolean            @default(false)
+  disputeStatus  DisputeStatus      @default(NONE)
+  bookedHours    Decimal            @db.Decimal(6, 2)
+  actualHours    Decimal?           @db.Decimal(6, 2)
+  pricePerHour   Decimal            @db.Decimal(12, 2)
+  totalAmount    Decimal            @db.Decimal(12, 2) // estimado por bloque; se ajusta en captura
+  status         SpaceBookingStatus @default(HELD)
+  holdExpiresAt  DateTime?          @db.Timestamptz // TTL del HELD mientras el cliente decide
+  autoApproved   Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  space         Space               @relation(fields: [spaceId], references: [id])
+  professional  ProfessionalProfile @relation(fields: [professionalId], references: [id])
+  // 1:N — un alquiler (bloque) puede alojar varios turnos (modo "estacionado"): el
+  // profesional alquila el bloque y atiende a varios clientes en él. El alquiler se cobra
+  // por SpaceBooking; el servicio por cada Appointment.
+  appointments  Appointment[]
+  transactions  Transaction[]
+  ledgerEntries LedgerEntry[]
+  rentalPromoRedemption RentalPromoRedemption?
+
+  @@index([spaceId])
+  @@index([professionalId])
+  @@index([status, holdExpiresAt])
+}
+
+// ===================== TURNO (con negociacion de lugar) =====================
+
+model Appointment {
+  id                     String            @id @default(uuid())
+  clientId               String
+  professionalId         String
+  spaceBookingId         String?
+  proposedVenueId        String?
+  // El cliente pide horario EXACTO desde el inicio
+  startDatetime          DateTime          @db.Timestamptz
+  endDatetime            DateTime          @db.Timestamptz
+  totalDurationMin       Int
+  totalAmount            Decimal           @db.Decimal(12, 2)
+  status                 AppointmentStatus @default(REQUESTED)
+  // Ubicacion de referencia del cliente para rankear locales por cercania
+  clientRefLatitude      Decimal?          @db.Decimal(9, 6)
+  clientRefLongitude     Decimal?          @db.Decimal(9, 6)
+  // TTLs para que el proceso sea rapido
+  proResponseDeadline    DateTime?         @db.Timestamptz // limite para que el profesional proponga
+  clientResponseDeadline DateTime?         @db.Timestamptz // limite para que el cliente acepte el local
+  renegotiationCount     Int               @default(0)
+  qrCode                 String            @unique
+  confirmationCode       String            @unique
+  addressSnapshot        String?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  client        ClientProfile          @relation(fields: [clientId], references: [id])
+  professional  ProfessionalProfile    @relation(fields: [professionalId], references: [id])
+  spaceBooking  SpaceBooking?          @relation(fields: [spaceBookingId], references: [id])
+  proposedVenue Venue?                 @relation("ApptProposedVenue", fields: [proposedVenueId], references: [id])
+  services      AppointmentService[]
+  proposals     AppointmentProposal[]
+  review        Review?
+  transactions  Transaction[]
+  reminders     AppointmentReminder[]
+  penalties     NoShowPenalty[]
+  pointsTx      PointsTransaction[]
+  redemptions   RewardRedemption[]
+  promotions    AppointmentPromotion[]
+  ledgerEntries LedgerEntry[]
+
+  @@index([clientId])
+  @@index([professionalId])
+  @@index([status])
+}
+
+// Historial de propuestas de lugar/horario durante la negociacion
+model AppointmentProposal {
+  id             String         @id @default(uuid())
+  appointmentId  String
+  professionalId String
+  venueId        String
+  proposedStart  DateTime       @db.Timestamptz
+  proposedEnd    DateTime       @db.Timestamptz
+  distanceKm     Decimal?       @db.Decimal(7, 2) // distancia local->cliente al momento de proponer
+  status         ProposalStatus @default(PROPOSED)
+  expiresAt      DateTime       @db.Timestamptz
+  respondedAt    DateTime?
+  createdAt      DateTime       @default(now())
+
+  appointment  Appointment         @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id])
+  venue        Venue               @relation(fields: [venueId], references: [id])
+
+  @@index([appointmentId])
+  @@index([status, expiresAt])
+}
+
+model AppointmentService {
+  id                  String  @id @default(uuid())
+  appointmentId       String
+  serviceId           String
+  nameSnapshot        String
+  durationMinSnapshot Int
+  priceSnapshot       Decimal @db.Decimal(12, 2)
+  position            Int     @default(0)
+
+  appointment Appointment         @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service     ProfessionalService @relation(fields: [serviceId], references: [id])
+
+  @@index([appointmentId])
+  @@index([serviceId])
+}
+
+model AppointmentReminder {
+  id            String          @id @default(uuid())
+  appointmentId String
+  remindAt      DateTime        @db.Timestamptz
+  channel       ReminderChannel
+  status        ReminderStatus  @default(SCHEDULED)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId])
+  @@index([status, remindAt])
+}
+
+// ===================== PAGOS (abstraccion de pasarela) =====================
+
+model SavedPaymentMethod {
+  id                String            @id @default(uuid())
+  userId            String
+  provider          PaymentProvider   @default(MERCADO_PAGO)
+  methodType        PaymentMethodType @default(CREDIT_CARD)
+  gatewayCustomerId String // id de cliente en la pasarela
+  gatewayCardToken  String // token de tarjeta (NUNCA el PAN); cifrar en reposo
+  last4             String?
+  brand             CardBrand         @default(OTHER)
+  isDefault         Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Cuenta vendedor por proveedor (OAuth). Para profesionales (servicios) y dueños (alquiler).
+model PaymentSellerAccount {
+  id           String              @id @default(uuid())
+  userId       String
+  provider     PaymentProvider     @default(MERCADO_PAGO)
+  collectorId  String // collector/entity id en la pasarela
+  accessToken  String // CIFRAR en reposo
+  refreshToken String? // CIFRAR; OAuth de MP expira ~6 meses -> job de renovacion
+  expiresAt    DateTime?
+  status       SellerAccountStatus @default(PENDING)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([status, expiresAt])
+}
+
+model Transaction {
+  id                  String            @id @default(uuid())
+  type                TransactionType
+  provider            PaymentProvider   @default(MERCADO_PAGO)
+  appointmentId       String?
+  spaceBookingId      String?
+  payerUserId         String
+  // Desglose (split 1:1): bruto, fee de la pasarela, comision plataforma (application_fee), neto
+  grossAmount         Decimal           @db.Decimal(12, 2)
+  gatewayFeeAmount    Decimal           @default(0) @db.Decimal(12, 2)
+  platformFeeAmount   Decimal           @default(0) @db.Decimal(12, 2)
+  netToSellerAmount   Decimal           @default(0) @db.Decimal(12, 2)
+  currency            String            @default("ARS")
+  status              TransactionStatus @default(PENDING)
+  // Refs de la pasarela y trazabilidad de los dos pasos
+  gatewayPaymentId    String?
+  gatewayPreferenceId String?
+  gatewayPayoutId     String? // Fase 2: id del money-out (RENTAL_SUBSIDY) en la pasarela
+  authorizedAt        DateTime?
+  capturedAt          DateTime?
+  cardLast4           String?
+  idempotencyKey      String            @unique
+  refundedTxId        String? // si esta tx es el refund de otra
+  beneficiaryUserId   String? // RENTAL_SUBSIDY: destinatario del rebate (pro); payerUserId = plataforma
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  appointment   Appointment?    @relation(fields: [appointmentId], references: [id])
+  spaceBooking  SpaceBooking?   @relation(fields: [spaceBookingId], references: [id])
+  payer         User            @relation("TxPayer", fields: [payerUserId], references: [id])
+  beneficiary   User?           @relation("TxBeneficiary", fields: [beneficiaryUserId], references: [id])
+  refundedTx    Transaction?    @relation("TxRefunds", fields: [refundedTxId], references: [id])
+  refunds       Transaction[]   @relation("TxRefunds")
+  invoice       BillingInvoice? @relation(fields: [invoiceId], references: [id])
+  invoiceId     String?
+  penalties     NoShowPenalty[]
+  ledgerEntries LedgerEntry[]
+
+  @@index([appointmentId])
+  @@index([spaceBookingId])
+  @@index([payerUserId])
+  @@index([beneficiaryUserId])
+  @@index([status])
+  @@index([type, spaceBookingId]) // barrido de alquileres subsidiados / sin subsidiar
+}
+
+// Log idempotente de webhooks de la pasarela (deduplicacion + verificacion de firma)
+model PaymentWebhookEvent {
+  id          String          @id @default(uuid())
+  provider    PaymentProvider
+  eventId     String // id del evento en la pasarela
+  eventType   String
+  payload     Json
+  status      WebhookStatus   @default(RECEIVED)
+  processedAt DateTime?
+  createdAt   DateTime        @default(now())
+
+  @@unique([provider, eventId])
+  @@index([status])
+}
+
+// Libro contable interno (registro, NO custodia de fondos). Profesionales y dueños.
+model LedgerEntry {
+  id             String          @id @default(uuid())
+  accountUserId  String
+  entryType      LedgerEntryType
+  amount         Decimal         @db.Decimal(12, 2)
+  currency       String          @default("ARS")
+  appointmentId  String?
+  spaceBookingId String?
+  transactionId  String?
+  invoiceId      String?
+  description    String?
+  createdAt      DateTime        @default(now())
+
+  account      User            @relation(fields: [accountUserId], references: [id])
+  appointment  Appointment?    @relation(fields: [appointmentId], references: [id])
+  spaceBooking SpaceBooking?   @relation(fields: [spaceBookingId], references: [id])
+  transaction  Transaction?    @relation(fields: [transactionId], references: [id])
+  invoice      BillingInvoice? @relation(fields: [invoiceId], references: [id])
+
+  @@index([accountUserId])
+  @@index([appointmentId])
+}
+
+// Opcional / estados de cuenta. No es factura de comision (la comision va en application_fee).
+model BillingInvoice {
+  id          String    @id @default(uuid())
+  userId      String
+  monthYear   String // "YYYY-MM"
+  totalAmount Decimal   @db.Decimal(12, 2)
+  status      String    @default("DRAFT")
+  dueDate     DateTime?
+  createdAt   DateTime  @default(now())
+
+  transactions  Transaction[]
+  ledgerEntries LedgerEntry[]
+
+  @@index([userId])
+}
+
+model NoShowPenalty {
+  id            String   @id @default(uuid())
+  appointmentId String
+  clientId      String
+  transactionId String?
+  amount        Decimal  @db.Decimal(12, 2)
+  appliedAt     DateTime @default(now())
+
+  appointment Appointment   @relation(fields: [appointmentId], references: [id])
+  client      ClientProfile @relation(fields: [clientId], references: [id])
+  transaction Transaction?  @relation(fields: [transactionId], references: [id])
+
+  @@index([appointmentId])
+  @@index([clientId])
+}
+
+// ===================== GAMIFICACION =====================
+
+model PointsTransaction {
+  id            String       @id @default(uuid())
+  clientId      String
+  appointmentId String?
+  pointsDelta   Int
+  reason        PointsReason
+  balanceAfter  Int
+  createdAt     DateTime     @default(now())
+
+  client      ClientProfile @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  appointment Appointment?  @relation(fields: [appointmentId], references: [id])
+
+  @@index([clientId])
+}
+
+model Reward {
+  id          String     @id @default(uuid())
+  name        String
+  pointsCost  Int
+  rewardType  RewardType
+  discountPct Decimal?   @db.Decimal(5, 2) // para DISCOUNT_PCT (ej 10.00 = 10%)
+  // Valor en ARS: monto del descuento (DISCOUNT_FIXED) o tope/valor del beneficio
+  // (cap en ARS para DISCOUNT_PCT, valor del add-on para FREE_SERVICE). Acota el pasivo.
+  value       Decimal?   @db.Decimal(12, 2)
+  isActive    Boolean    @default(true)
+
+  redemptions RewardRedemption[]
+}
+
+model RewardRedemption {
+  id            String    @id @default(uuid())
+  clientId      String
+  rewardId      String
+  appointmentId String?
+  pointsSpent   Int
+  expiresAt     DateTime?
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  client      ClientProfile @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  reward      Reward        @relation(fields: [rewardId], references: [id])
+  appointment Appointment?  @relation(fields: [appointmentId], references: [id])
+  wheelSpins  WheelSpin[]
+
+  @@index([clientId])
+}
+
+model WheelSpin {
+  id           String     @id @default(uuid())
+  clientId     String
+  redemptionId String?
+  pointsCost   Int
+  prizeLabel   String
+  prizeType    RewardType
+  prizeValue   Decimal    @db.Decimal(12, 2)
+  createdAt    DateTime   @default(now())
+
+  client     ClientProfile     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  redemption RewardRedemption? @relation(fields: [redemptionId], references: [id])
+
+  @@index([clientId])
+}
+
+// Ledger de créditos de alquiler del profesional (append-only; espeja PointsTransaction).
+// Acuñados de la comisión de servicios capturados (idempotente por sourceTransactionId).
+model RentalCreditLedger {
+  id                  String             @id @default(uuid())
+  professionalId      String
+  creditDelta         Decimal            @db.Decimal(12, 2) // +acuñar / -redimir / -vencer
+  reason              RentalCreditReason
+  commissionBasis     Decimal?           @db.Decimal(12, 2) // comisión de la que se acuñó (auditable)
+  balanceAfter        Decimal            @db.Decimal(12, 2)
+  sourceTransactionId String?            @unique // Transaction.id que lo financió (idempotencia)
+  spaceBookingId      String? // alquiler donde se redimió (Fase 2)
+  monthYear           String?
+  expiresAt           DateTime?
+  expiredAt           DateTime? // seteado por el job de vencimiento (idempotencia: WHERE expiredAt IS NULL)
+  clawedBackAt        DateTime? // seteado al revertir por refund/chargeback (idempotencia; excluye del vencimiento)
+  remainingAmount     Decimal?           @db.Decimal(12, 2) // Fase 2: saldo VIVO del lote ACCRUAL (base del FIFO de redención)
+  description         String?
+  createdAt           DateTime           @default(now())
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([professionalId])
+  @@index([professionalId, expiresAt])
+  // Barre acuñaciones vencidas aún no procesadas (ni vencidas ni clawed).
+  @@index([reason, expiredAt, expiresAt])
+  // FIFO de redención (lotes vivos por pro, ordenados por expiración) + suma del cap.
+  @@index([professionalId, reason, expiresAt])
+}
+
+// ===================== PROMOCIONES =====================
+
+model Promotion {
+  id             String       @id @default(uuid())
+  professionalId String
+  title          String
+  promoCode      String       @unique
+  discountType   DiscountType
+  discountValue  Decimal      @db.Decimal(12, 2)
+  startsAt       DateTime     @db.Timestamptz
+  endsAt         DateTime     @db.Timestamptz
+  maxRedemptions Int?
+  createdAt      DateTime     @default(now())
+
+  professional ProfessionalProfile    @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  services     PromotionService[]
+  appointments AppointmentPromotion[]
+
+  @@index([professionalId])
+}
+
+model PromotionService {
+  id          String @id @default(uuid())
+  promotionId String
+  serviceId   String
+
+  promotion Promotion           @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  service   ProfessionalService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, serviceId])
+}
+
+model AppointmentPromotion {
+  id              String  @id @default(uuid())
+  appointmentId   String
+  promotionId     String
+  discountApplied Decimal @db.Decimal(12, 2)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  promotion   Promotion   @relation(fields: [promotionId], references: [id])
+
+  @@unique([appointmentId]) // una promo del pro por turno (idempotencia del registro)
+  @@index([promotionId])
+}
+
+// ---- Promos de ALQUILER del DUEÑO (owner-funded, 0 costo plataforma) ----
+
+enum RentalPromoType {
+  PCT_OFF // value = % (ej 20.00)
+  FIXED_OFF // value = ARS fijo
+  FIRST_HOUR_FREE // 1ª hora del bloque gratis
+  FIRST_N_HOURS_FREE // value = N horas gratis
+}
+
+enum RentalPromoEligibility {
+  ALL_PROS
+  VERIFIED_ONLY
+  MIN_RATING // usa minRating
+  NEW_TO_VENUE // el pro nunca alquiló en el venue
+}
+
+model SpaceRentalPromo {
+  id             String                 @id @default(uuid())
+  ownerId        String
+  venueId        String? // aplica a un venue (o a todos los del dueño si null)
+  spaceId        String? // o a un espacio puntual
+  title          String
+  promoType      RentalPromoType
+  value          Decimal                @db.Decimal(12, 2) // % / ARS / N horas segun promoType
+  eligibility    RentalPromoEligibility @default(ALL_PROS)
+  minRating      Decimal?               @db.Decimal(3, 2) // para MIN_RATING
+  startsAt       DateTime               @db.Timestamptz
+  endsAt         DateTime               @db.Timestamptz
+  maxRedemptions Int?
+  oncePerPro     Boolean                @default(true)
+  isActive       Boolean                @default(true)
+  createdAt      DateTime               @default(now())
+
+  owner       OwnerProfile            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  venue       Venue?                  @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  space       Space?                  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  redemptions RentalPromoRedemption[]
+
+  @@index([ownerId])
+  @@index([venueId])
+  @@index([spaceId])
+}
+
+model RentalPromoRedemption {
+  id              String   @id @default(uuid())
+  promoId         String
+  spaceBookingId  String   @unique // idempotencia: una promo por alquiler
+  professionalId  String
+  discountApplied Decimal  @db.Decimal(12, 2)
+  createdAt       DateTime @default(now())
+
+  promo        SpaceRentalPromo @relation(fields: [promoId], references: [id], onDelete: Restrict)
+  spaceBooking SpaceBooking     @relation(fields: [spaceBookingId], references: [id], onDelete: Cascade)
+
+  @@index([promoId])
+  @@index([professionalId])
+}
+
+// ===================== RESEÑAS / FAVORITOS =====================
+
+model Review {
+  id             String   @id @default(uuid())
+  appointmentId  String   @unique
+  clientId       String
+  professionalId String
+  rating         Int // 1..5
+  comment        String?
+  isPublic       Boolean  @default(true)
+  reply          String?
+  createdAt      DateTime @default(now())
+
+  appointment  Appointment         @relation(fields: [appointmentId], references: [id])
+  client       ClientProfile       @relation(fields: [clientId], references: [id])
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id])
+
+  @@index([professionalId])
+}
+
+model ClientFavorite {
+  id             String   @id @default(uuid())
+  clientId       String
+  professionalId String
+  createdAt      DateTime @default(now())
+
+  client       ClientProfile       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, professionalId])
+}
+
+// ===================== NOTIFICACIONES / AUDITORIA / ANALYTICS =====================
+
+model Notification {
+  id            String           @id @default(uuid())
+  userId        String
+  type          NotificationType
+  title         String
+  body          String
+  isRead        Boolean          @default(false)
+  relatedEntity String?
+  relatedId     String?
+  createdAt     DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String
+  beforeState Json?
+  afterState  Json?
+  createdAt   DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorUserId], references: [id])
+
+  @@index([entityType, entityId])
+}
+
+model OwnerAnalyticsSnapshot {
+  id               String   @id @default(uuid())
+  ownerId          String
+  venueId          String?
+  snapshotDate     DateTime @db.Date
+  totalBookings    Int      @default(0)
+  occupancyRatePct Decimal  @default(0) @db.Decimal(5, 2)
+  grossRevenue     Decimal  @default(0) @db.Decimal(14, 2)
+  avgTicketAmount  Decimal  @default(0) @db.Decimal(12, 2)
+
+  owner OwnerProfile @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  venue Venue?       @relation(fields: [venueId], references: [id])
+
+  @@index([ownerId])
+}
+
+model DemandSnapshot {
+  id                  String   @id @default(uuid())
+  venueId             String
+  snapshotDate        DateTime @db.Timestamptz
+  demandScore         Decimal  @db.Decimal(6, 2)
+  suggestedMultiplier Decimal  @db.Decimal(4, 2)
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@index([venueId])
+}
+
+model CommissionMilestone {
+  id                String   @id @default(uuid())
+  professionalId    String
+  monthYear         String // "YYYY-MM"
+  completedBookings Int      @default(0)
+  milestoneReached  Boolean  @default(false)
+  newCommissionRate Decimal? @db.Decimal(5, 4)
+
+  professional ProfessionalProfile @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@unique([professionalId, monthYear])
+}
+
+// =====================================================================
+// POST-MVP (NO implementar en el MVP):
+//   - SubscriptionPlan / ClientSubscription (suscripciones B2C)
+//   - Retiro anticipado gateado por nivel / wallet de custodia / payouts propios
+//   - Aprobacion manual del dueño por cada reserva (mata la velocidad)
+// Se documentan aparte cuando se aborden.
+// =====================================================================

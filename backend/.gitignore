@@ -1,0 +1,29 @@
+# dependencies
+/node_modules
+
+# build
+/dist
+*.tsbuildinfo
+
+# env (secrets) — NEVER commit real secrets (CLAUDE.md §4)
+.env
+.env.local
+.env.*.local
+
+# logs
+*.log
+npm-debug.log*
+
+# coverage / tests
+/coverage
+.jest-cache
+test/.e2e-db-url
+
+# OS / editor
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# prisma
+prisma/*.db

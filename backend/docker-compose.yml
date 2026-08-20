@@ -1,0 +1,24 @@
+# Postgres local para desarrollo. Imagen postgres:16 (trae la extensión
+# btree_gist requerida por las constraints EXCLUDE de 0002_concurrency).
+# Puerto 5433 en el host para no chocar con un Postgres del sistema en 5432.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: flexwi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flexwi
+      POSTGRES_PASSWORD: flexwi
+      POSTGRES_DB: flexwi
+    ports:
+      - '5433:5432'
+    volumes:
+      - flexwi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U flexwi -d flexwi']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  flexwi_pgdata:
