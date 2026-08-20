@@ -8,6 +8,7 @@ import {
 import { DocStatus, ProfessionalProfile, ProfValidationStatus } from '@prisma/client';
 import { DateTime } from 'luxon';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { SpaceBookingRepository } from '../booking/repositories/space-booking.repository';
 import { AuditService } from '../common/audit/audit.service';
 import { haversineKm } from '../common/util/haversine';
 import { slugify } from '../common/util/slug.util';
@@ -28,6 +29,8 @@ const DISCOVER_MAX_LIMIT = 100;
 const DISCOVER_DEFAULT_RADIUS_KM = 25;
 /** Tope de candidatos leídos de DB antes de filtrar por radio (anti-DoS, igual que availability). */
 const DISCOVER_CANDIDATE_CAP = 300;
+/** Cuántos bloques alquilados se mandan por profesional en el listado: la tarjeta muestra pocos. */
+const DISCOVER_STATIONS_PER_PRO = 3;
 
 /** Los turnos arrancan cada 15 min: la grilla del selector del cliente. */
 const SLOT_STEP_MIN = 15;
@@ -57,13 +60,69 @@ function assertNoOverlap(slots: { dayOfWeek: number; startTime: string; endTime:
   }
 }
 
+/** Un bloque alquilado: el local donde el profesional va a estar y en qué franja. */
+export interface Station {
+  venueId: string;
+  venueName: string;
+  address: string;
+  city: string | null;
+  lat: number;
+  lng: number;
+  spaceId: string;
+  spaceName: string;
+  startDatetime: string;
+  endDatetime: string;
+  inProgress: boolean;
+}
+
 @Injectable()
 export class ProfessionalsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly kyc: KycService,
     private readonly audit: AuditService,
+    private readonly spaceBookings: SpaceBookingRepository,
   ) {}
+
+  /**
+   * Dónde va a estar trabajando cada profesional y cuándo.
+   *
+   * Un alquiler no es sólo un gasto del profesional: es la respuesta a "¿dónde me atienden?".
+   * Mientras vivía únicamente en `SpaceBooking`, el dueño veía el bloque reservado y el
+   * cliente no se enteraba de nada. Se agrupa por profesional y se devuelve ordenado por
+   * fecha, así el primero de la lista es el bloque en curso o el más próximo.
+   */
+  private async loadStations(professionalIds: string[]): Promise<Map<string, Station[]>> {
+    const byPro = new Map<string, Station[]>();
+    if (professionalIds.length === 0) {
+      return byPro;
+    }
+
+    const bookings = await this.spaceBookings.findActiveStations(professionalIds);
+    for (const b of bookings) {
+      const venue = b.space.venue;
+      // Sin coordenadas no se puede ubicar en el mapa ni calcular distancia: no sirve mostrarlo.
+      if (venue.lat === null || venue.lng === null) {
+        continue;
+      }
+      const list = byPro.get(b.professionalId) ?? [];
+      list.push({
+        venueId: venue.id,
+        venueName: venue.name,
+        address: venue.address,
+        city: venue.city,
+        lat: Number(venue.lat),
+        lng: Number(venue.lng),
+        spaceId: b.spaceId,
+        spaceName: b.space.name,
+        startDatetime: b.startDatetime.toISOString(),
+        endDatetime: b.endDatetime.toISOString(),
+        inProgress: b.status === 'IN_PROGRESS',
+      });
+      byPro.set(b.professionalId, list);
+    }
+    return byPro;
+  }
 
   // ----------------------------------------------------------- perfil (mío)
 
@@ -127,7 +186,8 @@ export class ProfessionalsService {
    * Descubrimiento público de profesionales (mapa + lista del cliente). Devuelve solo perfiles
    * con al menos un servicio activo y una ubicación conocida para poder plotearlos; si se manda
    * lat/lng, filtra por radio y ordena por cercanía (Haversine, MVP geo — CLAUDE.md §9).
-   * Ubicación mostrada = local por defecto del pro si tiene, si no su base declarada.
+   * Ubicación mostrada, por orden de preferencia: el local que el profesional ALQUILÓ para
+   * trabajar (bloque en curso o el próximo), su local por defecto, o la base que declaró.
    */
   async discover(query: DiscoverProfessionalsQueryDto) {
     const take = Math.min(query.limit ?? DISCOVER_DEFAULT_LIMIT, DISCOVER_MAX_LIMIT);
@@ -166,11 +226,28 @@ export class ProfessionalsService {
       take: DISCOVER_CANDIDATE_CAP,
     });
 
+    // Dónde está trabajando cada uno. Se pide para todos los candidatos de una sola vez:
+    // hacerlo dentro del bucle sería una consulta por profesional.
+    const stationsByPro = await this.loadStations(profiles.map((p) => p.id));
+
     const results = [];
     for (const p of profiles) {
-      // Punto en el mapa: el local por defecto (dirección real) o la base declarada.
-      const point =
-        p.defaultVenue && p.defaultVenue.lat !== null
+      const stations = stationsByPro.get(p.id) ?? [];
+      // El bloque en curso manda sobre el próximo: si está atendiendo ahora, ahí es dónde ir.
+      const current = stations.find((s) => s.inProgress) ?? stations[0] ?? null;
+
+      // Punto en el mapa, por orden de qué tan real es la dirección:
+      // 1) el local que ALQUILÓ (ahí va a estar de verdad), 2) su local por defecto,
+      // 3) la base que declaró. Sin esto un profesional sin local fijo aparecía en un punto
+      // genérico y el cliente no tenía forma de saber dónde lo iban a atender.
+      const point = current
+        ? {
+            lat: current.lat,
+            lng: current.lng,
+            label: `${current.venueName} — ${current.address}`,
+            city: current.city,
+          }
+        : p.defaultVenue && p.defaultVenue.lat !== null
           ? {
               lat: Number(p.defaultVenue.lat),
               lng: Number(p.defaultVenue.lng),
@@ -214,6 +291,10 @@ export class ProfessionalsService {
         topServices: p.services.slice(0, 3),
         distanceKm,
         location: point,
+        // Dónde y cuándo se lo puede ir a ver. `stationNow` es el atajo para la tarjeta:
+        // "atendiendo ahora en X" pesa distinto que "el jueves en X".
+        stations: stations.slice(0, DISCOVER_STATIONS_PER_PRO),
+        stationNow: current?.inProgress ? current : null,
       });
     }
 
@@ -249,6 +330,11 @@ export class ProfessionalsService {
     if (!profile) {
       throw new NotFoundException('Profesional no encontrado');
     }
+
+    // Dónde atiende: es la información que faltaba para que el cliente supiera a qué
+    // dirección ir. Antes el alquiler sólo lo veía el dueño del local.
+    const stations = (await this.loadStations([profile.id])).get(profile.id) ?? [];
+
     return {
       id: profile.id,
       slug: profile.publicSlug,
@@ -261,6 +347,8 @@ export class ProfessionalsService {
       categories: profile.categories.map((c) => c.category),
       services: profile.services,
       portfolio: profile.portfolio,
+      stations,
+      stationNow: stations.find((s) => s.inProgress) ?? null,
     };
   }
 

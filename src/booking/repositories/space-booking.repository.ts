@@ -72,7 +72,15 @@ export class SpaceBookingRepository {
     });
   }
 
-  /** Reserva CONFIRMED del pro en ese espacio que cubre [start,end] (modo estacionado). */
+  /**
+   * Reserva del pro en ese espacio que cubre [start,end] (modo estacionado).
+   *
+   * Incluye IN_PROGRESS y no sólo CONFIRMED: apenas el profesional hace el check-in su
+   * bloque pasa a IN_PROGRESS, y si acá sólo se mirara CONFIRMED el espacio en el que está
+   * trabajando en ese preciso momento dejaría de reconocerse como propio — se le ofrecería
+   * cobrarle el alquiler por segunda vez, o directamente desaparecería de sus opciones por
+   * chocar contra su propia reserva.
+   */
   findStationed(
     professionalId: string,
     spaceId: string,
@@ -83,10 +91,28 @@ export class SpaceBookingRepository {
       where: {
         professionalId,
         spaceId,
-        status: 'CONFIRMED',
+        status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
         startDatetime: { lte: start },
         endDatetime: { gte: end },
       },
+    });
+  }
+
+  /**
+   * Bloques vigentes del pro (dónde va a estar y cuándo), para mostrárselos al cliente.
+   *
+   * Es lo que convierte "alquilé un lugar" en "me pueden venir a atender acá": sin esto el
+   * alquiler sólo existe para el dueño y el cliente nunca se entera de dónde trabaja.
+   */
+  findActiveStations(professionalIds: string[], now: Date = new Date()) {
+    return this.prisma.spaceBooking.findMany({
+      where: {
+        professionalId: { in: professionalIds },
+        status: { in: ['CONFIRMED', 'IN_PROGRESS'] },
+        endDatetime: { gte: now },
+      },
+      include: { space: { include: { venue: true } } },
+      orderBy: { startDatetime: 'asc' },
     });
   }
 
