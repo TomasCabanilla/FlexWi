@@ -1,0 +1,69 @@
+{
+  "expo": {
+    "name": "FlexWi",
+    "slug": "flexwi",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "flexwi",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.flexwi.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Usamos tu ubicación para mostrarte profesionales y locales cerca tuyo."
+      }
+    },
+    "android": {
+      "package": "com.flexwi.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#4749B7",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single",
+      "lang": "es-AR",
+      "themeColor": "#FBFAF7",
+      "description": "FlexWi — reservá turnos con profesionales independientes y alquilá espacios de trabajo por hora."
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Usamos tu ubicación para mostrarte profesionales y locales cerca tuyo."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#4749B7",
+          "defaultChannel": "default"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#FBFAF7",
+          "dark": {
+            "backgroundColor": "#131319"
+          }
+        }
+      ]
+    ]
+  }
+}
