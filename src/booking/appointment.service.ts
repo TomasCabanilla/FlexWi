@@ -526,6 +526,13 @@ export class AppointmentService {
             spaceBookingId: null,
             proposedVenueId: null,
             clientResponseDeadline: null,
+            // Al volver a RENEGOTIATING la pelota es del profesional otra vez, así que
+            // arranca una ventana nueva igual que la de REQUESTED. Sin esto el turno
+            // conservaba el deadline original —ya vencido— y, como el barrido tampoco
+            // miraba este estado, quedaba trabado para siempre en la bandeja.
+            ...(nextStatus === 'RENEGOTIATING'
+              ? { proResponseDeadline: new Date(Date.now() + this.proResponseTtlMin * 60_000) }
+              : {}),
           },
         });
         if (flipped.count !== 1) {
@@ -733,9 +740,14 @@ export class AppointmentService {
 
   /**
    * Barrido de deadlines (lo llama el job): REQUESTED vencido → EXPIRED; LOCATION_PROPOSED
-   * vencido → libera el HELD y va a RENEGOTIATING (o CANCELLED si se pasó de rondas).
+   * vencido → libera el HELD y va a RENEGOTIATING (o CANCELLED si se pasó de rondas);
+   * RENEGOTIATING vencido → CANCELLED.
    */
-  async sweepExpiredDeadlines(): Promise<{ expiredRequests: number; renegotiated: number }> {
+  async sweepExpiredDeadlines(): Promise<{
+    expiredRequests: number;
+    renegotiated: number;
+    abandonedRenegotiations: number;
+  }> {
     const now = new Date();
     const expiredRequests = (
       await this.prisma.appointment.updateMany({
@@ -753,7 +765,21 @@ export class AppointmentService {
       await this.releaseAndRenegotiate(appt);
       renegotiated += 1;
     }
-    return { expiredRequests, renegotiated };
+
+    // RENEGOTIATING vencido: el profesional tuvo su ventana para re-proponer y la dejó
+    // pasar. Nadie más puede mover el turno desde acá —el cliente no tiene nada que
+    // aceptar y no hay HELD que liberar, porque `releaseAndRenegotiate` ya lo soltó— así
+    // que sin este barrido quedaba colgado indefinidamente en la bandeja del profesional
+    // y en los turnos activos del cliente. Se cierra como CANCELLED, igual que cuando se
+    // agotan las rondas de renegociación.
+    const abandonedRenegotiations = (
+      await this.prisma.appointment.updateMany({
+        where: { status: 'RENEGOTIATING', proResponseDeadline: { lte: now } },
+        data: { status: 'CANCELLED' },
+      })
+    ).count;
+
+    return { expiredRequests, renegotiated, abandonedRenegotiations };
   }
 
   async getOne(userId: string, appointmentId: string) {

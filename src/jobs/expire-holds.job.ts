@@ -6,7 +6,7 @@ import { SpaceBookingRepository } from '../booking/repositories/space-booking.re
 /**
  * Libera holds y propuestas vencidas (CLAUDE.md §5). Corre con cadencia < al TTL más corto.
  *   - sweepExpiredDeadlines: REQUESTED vencido → EXPIRED; LOCATION_PROPOSED vencido → libera
- *     HELD + RENEGOTIATING/CANCELLED.
+ *     HELD + RENEGOTIATING/CANCELLED; RENEGOTIATING vencido → CANCELLED.
  *   - expireStaleHolds: red de seguridad para HELD huérfanos (UPDATE condicional, no SELECT+UPDATE).
  */
 @Injectable()
@@ -25,11 +25,13 @@ export class ExpireHoldsJob {
     if (process.env.NODE_ENV === 'test') {
       return;
     }
-    const { expiredRequests, renegotiated } = await this.appointments.sweepExpiredDeadlines();
+    const { expiredRequests, renegotiated, abandonedRenegotiations } =
+      await this.appointments.sweepExpiredDeadlines();
     const orphanHolds = await this.bookings.expireStaleHolds();
-    if (expiredRequests || renegotiated || orphanHolds) {
+    if (expiredRequests || renegotiated || abandonedRenegotiations || orphanHolds) {
       this.logger.debug(
-        `expire: ${expiredRequests} REQUESTED, ${renegotiated} propuestas, ${orphanHolds} holds`,
+        `expire: ${expiredRequests} REQUESTED, ${renegotiated} propuestas, ` +
+          `${abandonedRenegotiations} renegociaciones abandonadas, ${orphanHolds} holds`,
       );
     }
   }
